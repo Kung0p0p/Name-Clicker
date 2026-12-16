@@ -1228,33 +1228,3135 @@
     const container = document.getElementById('canvas-container');
     const scene = new THREE.Scene();
 
-    const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 1000);
-    camera.position.set(0, -52, 74);
+    const camera = new THREE.PerspectiveCamera(36, 1, 0.5, 1000);
+    camera.position.set(28, -56, 86);
     camera.up.set(0, 0, 1);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.outputEncoding = THREE.sRGBEncoding;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMappingExposure = 1.05;
     container.appendChild(renderer.domElement);
 
     const controls = new THREE.OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
-    controls.dampingFactor = 0.08;
-    controls.minDistance = 24;
-    controls.maxDistance = 180;
-    controls.target.set(0, 2, 7);
-    controls.update();
+    controls.dampingFactor = 0.07;
+    controls.minDistance = 42;
+    controls.maxDistance = 240;
+    controls.target.set(0, 2, 8);
 
+    // Balanced studio lights so Jet Black (#050507) remains deep black instead of washed-out grey
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0x334155, 0.42);
+    hemiLight.position.set(0, 0, 120);
+    scene.add(hemiLight);
+
+    const keyLight = new THREE.DirectionalLight(0xffffff, 0.95);
+    keyLight.position.set(55, -60, 110);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.width = 2048;
+    keyLight.shadow.mapSize.height = 2048;
+    keyLight.shadow.camera.near = 20;
+    keyLight.shadow.camera.far = 260;
+    keyLight.shadow.camera.left = -65;
+    keyLight.shadow.camera.right = 65;
+    keyLight.shadow.camera.top = 65;
+    keyLight.shadow.camera.bottom = -65;
+    keyLight.shadow.bias = -0.0005;
+    scene.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight(0xe0f2fe, 0.45);
+    rimLight.position.set(-70, 65, 60);
+    scene.add(rimLight);
+
+    const bottomFill = new THREE.DirectionalLight(0xf1f5f9, 0.25);
+    bottomFill.position.set(0, 25, -80);
+    scene.add(bottomFill);
+
+    // Subtle ground shadow receiver
+    const shadowPlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(240, 240),
+      new THREE.ShadowMaterial({ opacity: 0.14 })
+    );
+    shadowPlane.position.z = -0.2;
+    shadowPlane.receiveShadow = true;
+    scene.add(shadowPlane);
+
+    // Materials
+    const matColor1BaseAndText = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(state.colorBase),
+      roughness: 0.58,
+      metalness: 0.04
+    });
+
+    const matColor2Keycap = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(state.colorKeycap),
+      roughness: 0.42,
+      metalness: 0.03
+    });
+
+    const matMetalRing = new THREE.MeshStandardMaterial({
+      color: 0xdbe2ea,
+      roughness: 0.22,
+      metalness: 0.88
+    });
+
+    function updateRingMaterial(hex) {
+      matMetalRing.color.set(hex);
+      const low = hex.toLowerCase();
+      if (low === '#dbe2ea') {
+        // Polished chrome silver
+        matMetalRing.metalness = 0.88;
+        matMetalRing.roughness = 0.2;
+      } else if (low === '#18181b' || low === '#050507') {
+        // Matte/satin black anodized metal (like U-Spin reference)
+        matMetalRing.metalness = 0.25;
+        matMetalRing.roughness = 0.42;
+      } else {
+        // Glossy powder-coated painted metal (like colorful O-spring reference)
+        matMetalRing.metalness = 0.16;
+        matMetalRing.roughness = 0.26;
+      }
+    }
+
+    const matSwitchHousing = new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      roughness: 0.45,
+      metalness: 0.1
+    });
+
+    const matSwitchStem = new THREE.MeshStandardMaterial({
+      color: 0x06b6d4, // Clicky Cyan/Blue MX switch stem
+      roughness: 0.35,
+      metalness: 0.05
+    });
+
+    // Scene Hierarchy
+    const rootGroup = new THREE.Group();
+    scene.add(rootGroup);
+
+    const baseGroup = new THREE.Group();
+    const switchMockupGroup = new THREE.Group();
+    let switchStemGroup = null;
+    const keycapAssemblyGroup = new THREE.Group();
+    const keycapFaceGroup = new THREE.Group();
+    const keycapDetailGroup = new THREE.Group();
+    const textGroup = new THREE.Group();
+    const decorGroup = new THREE.Group();
+    const metalRingGroup = new THREE.Group();
+    const scaleGridGroup = new THREE.Group();
+
+    keycapAssemblyGroup.add(keycapFaceGroup);
+    keycapAssemblyGroup.add(keycapDetailGroup);
+    keycapAssemblyGroup.add(textGroup);
+    keycapAssemblyGroup.add(decorGroup);
+    rootGroup.add(scaleGridGroup);
+    rootGroup.add(baseGroup);
+    rootGroup.add(switchMockupGroup);
+    rootGroup.add(keycapAssemblyGroup);
+    rootGroup.add(metalRingGroup);
+
+    // =========================================================================
+    // 5. FONT LOADER & OPENTYPE -> THREE.SHAPE CONVERSION
+    // =========================================================================
+    async function loadFontFromUrls(urls) {
+      let lastError = null;
+      for (const url of urls) {
+        if (fontCache[url]) return fontCache[url];
+        try {
+          const response = await fetch(url);
+          if (!response.ok) {
+            throw new Error(`HTTP ${response.status} for ${url}`);
+          }
+          const buffer = await response.arrayBuffer();
+          const font = opentype.parse(buffer);
+          fontCache[url] = font;
+          return font;
+        } catch (err) {
+          lastError = err;
+          console.warn(`Font fallback triggered (${url}):`, err.message);
+        }
+      }
+      throw lastError || new Error('All font URLs failed to load');
+    }
+
+    async function loadFontPreset(presetKey, isInitial = false) {
+      const preset = FONT_PRESETS[presetKey] || FONT_PRESETS.mali;
+      const badge = document.getElementById('font-loading-badge');
+      const loader = document.getElementById('loader-overlay');
+
+      if (!isInitial && badge) badge.classList.remove('hidden');
+
+      try {
+        const [enFont, thFont] = await Promise.all([
+          loadFontFromUrls(preset.enUrls),
+          loadFontFromUrls(preset.thUrls)
+        ]);
+        fonts.en = enFont;
+        fonts.th = thFont;
+        state.fontPreset = presetKey;
+        updateFontPresetButtons();
+        rebuild3DModel();
+      } catch (err) {
+        console.error('Font load failed:', err);
+        showToast('ไม่สามารถโหลดฟอนต์ได้ กรุณาตรวจสอบอินเทอร์เน็ต');
+      } finally {
+        if (badge) badge.classList.add('hidden');
+        if (loader) {
+          loader.classList.add('opacity-0', 'pointer-events-none');
+          setTimeout(() => loader.classList.add('hidden'), 320);
+        }
+      }
+    }
+
+    // =========================================================================
+    // 6. VECTOR EXTRACTION, CLIPPER OFFSETTING & SMART SWITCH CENTERING
+    // =========================================================================
+    const CLIPPER_SCALE = 1000;
+
+    function signedArea2D(pts) {
+      let area = 0;
+      for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+        area += (pts[j].x + pts[i].x) * (pts[j].y - pts[i].y);
+      }
+      return area * 0.5;
+    }
+
+    function isPointInPoly(pt, poly) {
+      let inside = false;
+      for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+        const xi = poly[i].x, yi = poly[i].y;
+        const xj = poly[j].x, yj = poly[j].y;
+        const intersect = ((yi > pt.y) !== (yj > pt.y)) &&
+          (pt.x < ((xj - xi) * (pt.y - yi)) / ((yj - yi) || 1e-9) + xi);
+        if (intersect) inside = !inside;
+      }
+      return inside;
+    }
+
+    /**
+     * Safely extracts polygon vertices from a Shape/Path:
+     * - Samples true Bezier/Arc curves finely with `curveDivisions`
+     * - Extracts only actual vertices (divisions=1) for already-polygonal Clipper shapes
+     *   to prevent redundant collinear micro-segments that cause jagged bevel artifacts.
+     */
+    function getCleanPolyPoints(shapeOrPath, curveDivisions = 32) {
+      const hasCurves = shapeOrPath.curves && shapeOrPath.curves.some((c) => c.type !== 'LineCurve');
+      const raw = shapeOrPath.getPoints(hasCurves ? curveDivisions : 1);
+      const pts = [];
+      for (const p of raw) {
+        if (!pts.length || p.distanceToSquared(pts[pts.length - 1]) > 1e-6) {
+          pts.push(p);
+        }
+      }
+      if (pts.length > 1 && pts[0].distanceToSquared(pts[pts.length - 1]) <= 1e-6) {
+        pts.pop();
+      }
+      return pts;
+    }
+
+    /**
+     * Converts an opentype.js Path into an array of THREE.Shape objects while
+     * preserving true Bezier curves (for ultra-smooth text extrusion) and
+     * correctly classifying outer contours vs. inner holes (Thai heads & English counters).
+     */
+    function opentypePathToThreeShapes(otPath) {
+      const shapePath = new THREE.ShapePath();
+      for (const cmd of otPath.commands) {
+        if (cmd.type === 'M') {
+          shapePath.moveTo(cmd.x, -cmd.y);
+        } else if (cmd.type === 'L') {
+          shapePath.lineTo(cmd.x, -cmd.y);
+        } else if (cmd.type === 'Q') {
+          shapePath.quadraticCurveTo(cmd.x1, -cmd.y1, cmd.x, -cmd.y);
+        } else if (cmd.type === 'C') {
+          shapePath.bezierCurveTo(cmd.x1, -cmd.y1, cmd.x2, -cmd.y2, cmd.x, -cmd.y);
+        } else if (cmd.type === 'Z') {
+          if (shapePath.currentPath) shapePath.currentPath.closePath();
+        }
+      }
+
+      // Sample sub-paths only for area/containment classification, while keeping original curves intact
+      const subPolys = [];
+      for (const sp of shapePath.subPaths) {
+        const pts = sp.getPoints(24);
+        if (pts.length >= 3 && Math.abs(signedArea2D(pts)) > 1e-4) {
+          subPolys.push({ path: sp, pts, area: Math.abs(signedArea2D(pts)) });
+        }
+      }
+      if (!subPolys.length) return [];
+
+      // Sort largest first so outer shells come before holes
+      subPolys.sort((a, b) => b.area - a.area);
+
+      const shapes = [];
+      const depth = new Array(subPolys.length).fill(0);
+      const parentIdx = new Array(subPolys.length).fill(-1);
+
+      for (let i = 0; i < subPolys.length; i++) {
+        const testPt = subPolys[i].pts[0];
+        for (let j = i - 1; j >= 0; j--) {
+          if (isPointInPoly(testPt, subPolys[j].pts)) {
+            depth[i] = depth[j] + 1;
+            parentIdx[i] = j;
+            break;
+          }
+        }
+      }
+
+      const shapeMap = new Map();
+      for (let i = 0; i < subPolys.length; i++) {
+        if (depth[i] % 2 === 0) {
+          const s = new THREE.Shape();
+          s.curves = subPolys[i].path.curves.slice();
+          s.autoClose = true;
+          shapes.push(s);
+          shapeMap.set(i, s);
+        }
+      }
+      for (let i = 0; i < subPolys.length; i++) {
+        if (depth[i] % 2 === 1) {
+          const pShape = shapeMap.get(parentIdx[i]);
+          if (pShape) {
+            const h = new THREE.Path();
+            h.curves = subPolys[i].path.curves.slice();
+            h.autoClose = true;
+            pShape.holes.push(h);
+          }
+        }
+      }
+      return shapes;
+    }
+
+    function generateTextShapes(text, fontSize) {
+      if (!text || (!fonts.en && !fonts.th)) return [];
+      const hasThai = /[\u0E00-\u0E7F]/.test(text);
+      const font = hasThai ? (fonts.th || fonts.en) : (fonts.en || fonts.th);
+      if (!font) return [];
+      const otPath = font.getPath(text, 0, 0, fontSize);
+      return opentypePathToThreeShapes(otPath);
+    }
+
+    function createRoundedRectShape(cx, cy, w, h, r) {
+      const rr = Math.min(r, w / 2 - 0.05, h / 2 - 0.05);
+      const x = cx - w / 2;
+      const y = cy - h / 2;
+      const s = new THREE.Shape();
+      s.moveTo(x + rr, y);
+      s.lineTo(x + w - rr, y);
+      s.quadraticCurveTo(x + w, y, x + w, y + rr);
+      s.lineTo(x + w, y + h - rr);
+      s.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
+      s.lineTo(x + rr, y + h);
+      s.quadraticCurveTo(x, y + h, x, y + h - rr);
+      s.lineTo(x, y + rr);
+      s.quadraticCurveTo(x, y, x + rr, y);
+      s.closePath();
+      return s;
+    }
+
+    function createRoundedRectClipperPath(cx, cy, w, h, r) {
+      const s = createRoundedRectShape(cx, cy, w, h, r);
+      return s.getPoints(12).map((p) => ({
+        X: Math.round(p.x * CLIPPER_SCALE),
+        Y: Math.round(p.y * CLIPPER_SCALE)
+      }));
+    }
+
+    function shapesToClipperPaths(shapes, includeHoles = true) {
+      const paths = [];
+      for (const s of shapes) {
+        const outer = getCleanPolyPoints(s, 36).map((p) => ({
+          X: Math.round(p.x * CLIPPER_SCALE),
+          Y: Math.round(p.y * CLIPPER_SCALE)
+        }));
+        if (outer.length >= 3) {
+          if (ClipperLib.Clipper.Area(outer) < 0) outer.reverse();
+          paths.push(outer);
+        }
+        if (includeHoles && s.holes && s.holes.length) {
+          for (const h of s.holes) {
+            const hp = getCleanPolyPoints(h, 28).map((p) => ({
+              X: Math.round(p.x * CLIPPER_SCALE),
+              Y: Math.round(p.y * CLIPPER_SCALE)
+            }));
+            if (hp.length >= 3) {
+              if (ClipperLib.Clipper.Area(hp) > 0) hp.reverse();
+              paths.push(hp);
+            }
+          }
+        }
+      }
+      return paths;
+    }
+
+    function clipperPathsToShapes(paths) {
+      const polys = [];
+      for (const path of paths) {
+        if (!path || path.length < 3) continue;
+        const pts = path.map((p) => new THREE.Vector2(p.X / CLIPPER_SCALE, p.Y / CLIPPER_SCALE));
+        const area = Math.abs(signedArea2D(pts));
+        if (area < 0.05) continue;
+        polys.push({ pts, area });
+      }
+      if (!polys.length) return [];
+
+      polys.sort((a, b) => b.area - a.area);
+      const depth = new Array(polys.length).fill(0);
+      const parentIdx = new Array(polys.length).fill(-1);
+
+      for (let i = 0; i < polys.length; i++) {
+        const pt = polys[i].pts[0];
+        for (let j = i - 1; j >= 0; j--) {
+          if (isPointInPoly(pt, polys[j].pts)) {
+            depth[i] = depth[j] + 1;
+            parentIdx[i] = j;
+            break;
+          }
+        }
+      }
+
+      const shapes = [];
+      const map = new Map();
+      for (let i = 0; i < polys.length; i++) {
+        if (depth[i] % 2 === 0) {
+          const s = new THREE.Shape(polys[i].pts);
+          shapes.push(s);
+          map.set(i, s);
+        }
+      }
+      for (let i = 0; i < polys.length; i++) {
+        if (depth[i] % 2 === 1) {
+          const pShape = map.get(parentIdx[i]);
+          if (pShape) pShape.holes.push(new THREE.Path(polys[i].pts));
+        }
+      }
+      return shapes;
+    }
+
+    function offsetShapesWithClipper(shapes, deltaMm, includeHoles = true) {
+      const paths = shapesToClipperPaths(shapes, includeHoles);
+      if (!paths.length) return [];
+
+      // Ultra-high-precision arc tolerance (0.015mm) for silky-smooth rounded contours without faceting
+      const co = new ClipperLib.ClipperOffset(2.0, 0.015 * CLIPPER_SCALE);
+      co.AddPaths(paths, ClipperLib.JoinType.jtRound, ClipperLib.EndType.etClosedPolygon);
+      const solution = new ClipperLib.Paths();
+      co.Execute(solution, deltaMm * CLIPPER_SCALE);
+
+      // Gentle polygon cleaning (0.015mm) removes micro-jags while keeping smooth curves intact
+      const cleaned = ClipperLib.Clipper.CleanPolygons(solution, 0.015 * CLIPPER_SCALE);
+      return clipperPathsToShapes(cleaned);
+    }
+
+    /**
+     * Bounded Chaikin Corner & Curve Smoothing:
+     * Smoothly rounds both convex (outer) and concave (inner) sharp corners
+     * while keeping straight stems intact and eliminating jagged micro-facets.
+     */
+    function smoothClosedPoly(pts, iterations = 2, maxCut = 1.2) {
+      if (!pts || pts.length < 3) return pts;
+      let curr = pts.slice();
+
+      for (let iter = 0; iter < iterations; iter++) {
+        const next = [];
+        const n = curr.length;
+        for (let i = 0; i < n; i++) {
+          const p0 = curr[i];
+          const p1 = curr[(i + 1) % n];
+          const dx = p1.x - p0.x;
+          const dy = p1.y - p0.y;
+          const len = Math.hypot(dx, dy);
+          if (len < 1e-4) continue;
+
+          const cut = Math.min(len * 0.25, maxCut);
+          const t0 = cut / len;
+          const t1 = 1 - t0;
+
+          next.push(new THREE.Vector2(p0.x + dx * t0, p0.y + dy * t0));
+          if (len > 0.14) {
+            next.push(new THREE.Vector2(p0.x + dx * t1, p0.y + dy * t1));
+          }
+        }
+        curr = next;
+        if (curr.length < 3) break;
+      }
+      return curr;
+    }
+
+    function roundShapesCorners(shapes, iterations = 2, maxCut = 1.2) {
+      return shapes.map((s) => {
+        const pts = smoothClosedPoly(getCleanPolyPoints(s, 36), iterations, maxCut);
+        const ns = new THREE.Shape(pts);
+        if (s.holes && s.holes.length) {
+          for (const h of s.holes) {
+            const hpts = smoothClosedPoly(getCleanPolyPoints(h, 28), Math.min(iterations, 2), maxCut * 0.35);
+            if (hpts.length >= 3) ns.holes.push(new THREE.Path(hpts));
+          }
+        }
+        return ns;
+      });
+    }
+
+    function unionClipperPaths(pathsA, pathsB) {
+      const clipper = new ClipperLib.Clipper();
+      if (pathsA.length) clipper.AddPaths(pathsA, ClipperLib.PolyType.ptSubject, true);
+      if (pathsB.length) clipper.AddPaths(pathsB, ClipperLib.PolyType.ptClip, true);
+      const sol = new ClipperLib.Paths();
+      clipper.Execute(
+        ClipperLib.ClipType.ctUnion,
+        sol,
+        ClipperLib.PolyFillType.pftNonZero,
+        ClipperLib.PolyFillType.pftNonZero
+      );
+      return ClipperLib.Clipper.CleanPolygons(sol, 0.02 * CLIPPER_SCALE);
+    }
+
+    function getShapesBounds(shapes) {
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (const s of shapes) {
+        for (const p of getCleanPolyPoints(s, 24)) {
+          if (p.x < minX) minX = p.x;
+          if (p.x > maxX) maxX = p.x;
+          if (p.y < minY) minY = p.y;
+          if (p.y > maxY) maxY = p.y;
+        }
+      }
+      return { minX, maxX, minY, maxY, width: maxX - minX, height: maxY - minY };
+    }
+
+    function isSwitchBoxInsideShapes(cx, cy, halfSize, outerPolys) {
+      const checks = [
+        { x: cx, y: cy },
+        { x: cx - halfSize, y: cy - halfSize },
+        { x: cx + halfSize, y: cy - halfSize },
+        { x: cx + halfSize, y: cy + halfSize },
+        { x: cx - halfSize, y: cy + halfSize },
+        { x: cx, y: cy - halfSize },
+        { x: cx, y: cy + halfSize },
+        { x: cx - halfSize, y: cy },
+        { x: cx + halfSize, y: cy }
+      ];
+      return checks.every((pt) => outerPolys.some((poly) => isPointInPoly(pt, poly)));
+    }
+
+    /**
+     * Prioritizes placing the MX switch at exact center (0, 0).
+     * If (0, 0) doesn't fit inside thin/open letters, finds the interior point closest to (0, 0).
+     */
+    function findOptimalSwitchCenter(outerShapes) {
+      const outerPolys = outerShapes.map((s) => getCleanPolyPoints(s, 24));
+      const reqHalf = (DIMS.MX_RELIEF_SIZE * 0.5) + 1.4; // ~9.2mm clearance from outer wall
+
+      const centerFits = isSwitchBoxInsideShapes(0, 0, reqHalf, outerPolys);
+      if (state.switchMode === 'force-center') {
+        return { x: 0, y: 0, isExactCenter: true, fitsCleanly: centerFits };
+      }
+      if (centerFits) {
+        return { x: 0, y: 0, isExactCenter: true, fitsCleanly: true };
+      }
+
+      const bb = getShapesBounds(outerShapes);
+      let best = null;
+      let bestDistSq = Infinity;
+
+      const step = 1.5;
+      for (let x = bb.minX + reqHalf; x <= bb.maxX - reqHalf; x += step) {
+        for (let y = bb.minY + reqHalf; y <= bb.maxY - reqHalf; y += step) {
+          if (isSwitchBoxInsideShapes(x, y, reqHalf, outerPolys)) {
+            const dSq = x * x + y * y;
+            if (dSq < bestDistSq) {
+              bestDistSq = dSq;
+              best = { x, y, isExactCenter: Math.hypot(x, y) < 0.8, fitsCleanly: true };
+            }
+          }
+        }
+      }
+      if (best) return best;
+
+      // Fallback: closest interior centroid if letter is still very small
+      let fallback = { x: 0, y: 0, isExactCenter: true, fitsCleanly: false };
+      let fbDist = Infinity;
+      for (let x = bb.minX + 4; x <= bb.maxX - 4; x += 2) {
+        for (let y = bb.minY + 4; y <= bb.maxY - 4; y += 2) {
+          if (outerPolys.some((poly) => isPointInPoly({ x, y }, poly))) {
+            const dSq = x * x + y * y;
+            if (dSq < fbDist) {
+              fbDist = dSq;
+              fallback = { x, y, isExactCenter: Math.hypot(x, y) < 0.8, fitsCleanly: false };
+            }
+          }
+        }
+      }
+      return fallback;
+    }
+
+    function getNormalizedBaseLetterShapes(letter) {
+      const rawShapes = generateTextShapes(letter, 100);
+      if (!rawShapes.length) {
+        return { outerShapes: [], letterFaceSource: [], detailHolePaths: [], switchCenter: { x: 0, y: 0, isExactCenter: true, fitsCleanly: false } };
+      }
+
+      const bb = getShapesBounds(rawShapes);
+      const isThai = /[\u0E00-\u0E7F]/.test(letter);
+      const targetHeight = (isThai ? 47.0 : 45.5) * state.overallScale;
+      const scale = targetHeight / Math.max(bb.height, 1e-4);
+      const cx = (bb.minX + bb.maxX) * 0.5;
+      const cy = (bb.minY + bb.maxY) * 0.5;
+
+      // Normalize letter shapes to millimeter coordinates centered at (0, 0)
+      const normalized = [];
+      const detailHolePaths = [];
+      for (const s of rawShapes) {
+        const pts = getCleanPolyPoints(s, 36).map((p) => new THREE.Vector2((p.x - cx) * scale, (p.y - cy) * scale));
+        const ns = new THREE.Shape(pts);
+        for (const h of s.holes) {
+          const rawHpts = getCleanPolyPoints(h, 28).map((p) => new THREE.Vector2((p.x - cx) * scale, (p.y - cy) * scale));
+          if (rawHpts.length >= 3 && Math.abs(signedArea2D(rawHpts)) > 0.3) {
+            const smoothHpts = smoothClosedPoly(rawHpts, 2, 0.35);
+            const hp = new THREE.Path(smoothHpts);
+            ns.holes.push(hp);
+            detailHolePaths.push(hp);
+          }
+        }
+        normalized.push(ns);
+      }
+
+      // Restore full chunky letter face thickness & round sharp corners smoothly
+      const baseExpand = (isThai ? 2.1 : 1.9) * state.chunkiness;
+      const rimClearance = DIMS.BASE_WALL_THICK + 0.85;
+      let letterFaceSource = offsetShapesWithClipper(normalized, baseExpand, false);
+      letterFaceSource = roundShapesCorners(letterFaceSource, 3, 1.35);
+
+      // Outer housing silhouette expands cleanly from the rounded letter face
+      let outerShapes = offsetShapesWithClipper(letterFaceSource, rimClearance, false);
+
+      if (state.fillGaps) {
+        // Morphological closing (dilate then erode) to smoothly bridge narrow gaps inside letters like M, A, S, G, ก, ม
+        const closed = offsetShapesWithClipper(
+          offsetShapesWithClipper(outerShapes, 4.2, false),
+          -4.2,
+          false
+        );
+        if (closed.length) outerShapes = closed;
+      }
+
+      outerShapes = roundShapesCorners(outerShapes, 2, 1.15);
+
+      let switchCenter = findOptimalSwitchCenter(outerShapes);
+
+      // If fillGaps is enabled and the switch box still pokes outside a very thin glyph (e.g. L, I, C),
+      // smoothly union a rounded switch cradle centered at switchCenter
+      if (state.fillGaps && !switchCenter.fitsCleanly) {
+        const cradleSize = DIMS.MX_TOWER_OUTER + 4.4;
+        const cradlePath = createRoundedRectClipperPath(switchCenter.x, switchCenter.y, cradleSize, cradleSize, 5.0);
+        const outerPaths = shapesToClipperPaths(outerShapes, false);
+        const merged = unionClipperPaths(outerPaths, [cradlePath]);
+        const smoothMerged = offsetShapesWithClipper(
+          offsetShapesWithClipper(clipperPathsToShapes(merged), 2.0, false),
+          -2.0,
+          false
+        );
+        if (smoothMerged.length) {
+          outerShapes = roundShapesCorners(smoothMerged, 2, 1.15);
+          switchCenter = findOptimalSwitchCenter(outerShapes);
+        }
+      }
+
+      return { outerShapes, letterFaceSource, detailHolePaths, switchCenter };
+    }
+
+    function autoFitScaleForCenterSwitch() {
+      const savedScale = state.overallScale;
+      let foundScale = null;
+      for (let pct = 100; pct <= 160; pct += 5) {
+        state.overallScale = pct / 100;
+        const { outerShapes } = getNormalizedBaseLetterShapes(state.letter);
+        const outerPolys = outerShapes.map((s) => s.getPoints(24));
+        const reqHalf = (DIMS.MX_RELIEF_SIZE * 0.5) + 1.4;
+        if (isSwitchBoxInsideShapes(0, 0, reqHalf, outerPolys)) {
+          foundScale = pct / 100;
+          break;
+        }
+      }
+      if (foundScale !== null) {
+        state.overallScale = foundScale;
+        syncTransformUI();
+        rebuild3DModel();
+        showToast(`ปรับขนาดเป็น ${Math.round(foundScale * 100)}% ให้สวิตช์อยู่กึ่งกลางพอดีแล้ว!`);
+      } else {
+        state.overallScale = savedScale;
+        showToast('ตัวอักษรนี้มีช่องว่างตรงกลาง แนะนำเปิด "ปิดช่องเว้าตัวอักษร"');
+      }
+    }
+
+    // =========================================================================
+    // 7. 3D GEOMETRY BUILDERS (HOLLOW BASE, KEYCAP, SWITCH, TEXT, DECORATIONS)
+    // =========================================================================
+    function mergeSafe(geometries) {
+      const normalized = [];
+      for (const raw of geometries) {
+        if (!raw || !raw.attributes || !raw.attributes.position) continue;
+        let g = raw.index ? raw.toNonIndexed() : raw.clone();
+        if (!g.attributes.normal) g.computeVertexNormals();
+        // Strip mismatched attributes (uv, color) so mergeBufferGeometries always succeeds
+        const clean = new THREE.BufferGeometry();
+        clean.setAttribute('position', g.attributes.position);
+        clean.setAttribute('normal', g.attributes.normal);
+        normalized.push(clean);
+      }
+      if (!normalized.length) return new THREE.BufferGeometry();
+      if (normalized.length === 1) return normalized[0];
+      return THREE.BufferGeometryUtils.mergeBufferGeometries(normalized, false);
+    }
+
+    function computeGeometryVolumeMm3(geo) {
+      if (!geo || !geo.attributes || !geo.attributes.position) return 0;
+      const pos = geo.attributes.position;
+      let vol = 0;
+      const v0 = new THREE.Vector3();
+      const v1 = new THREE.Vector3();
+      const v2 = new THREE.Vector3();
+      const cross = new THREE.Vector3();
+      const count = pos.count;
+      for (let i = 0; i < count; i += 3) {
+        v0.fromBufferAttribute(pos, i);
+        v1.fromBufferAttribute(pos, i + 1);
+        v2.fromBufferAttribute(pos, i + 2);
+        cross.crossVectors(v1, v2);
+        vol += v0.dot(cross) / 6.0;
+      }
+      return Math.abs(vol);
+    }
+
+    function createHollowWallShape(outerShapes, wallThickness) {
+      const innerShapes = offsetShapesWithClipper(outerShapes, -wallThickness, false);
+      const result = [];
+      for (const os of outerShapes) {
+        const oPts = getCleanPolyPoints(os, 24);
+        const s = new THREE.Shape(oPts);
+        for (const is of innerShapes) {
+          const iPts = getCleanPolyPoints(is, 24);
+          if (iPts.length >= 3 && isPointInPoly(iPts[0], oPts)) {
+            s.holes.push(new THREE.Path(iPts));
+          }
+        }
+        result.push(s);
+      }
+      return result;
+    }
+
+    function buildBaseHousingGeometry(outerShapes, switchCenter) {
+      const parts = [];
+      const sx = switchCenter.x;
+      const sy = switchCenter.y;
+
+      // 1. Closed solid bottom floor (Z = 0 -> BASE_FLOOR_H)
+      const floorGeo = new THREE.ExtrudeGeometry(outerShapes, {
+        depth: DIMS.BASE_FLOOR_H,
+        bevelEnabled: false,
+        curveSegments: 24
+      });
+      parts.push(floorGeo);
+
+      if (state.hollowShell) {
+        // 2A. Filament-saving slim outer perimeter wall (Z = BASE_FLOOR_H -> BASE_WALL_H)
+        const wallShapes = createHollowWallShape(outerShapes, DIMS.BASE_WALL_THICK);
+        const wallGeo = new THREE.ExtrudeGeometry(wallShapes, {
+          depth: DIMS.BASE_WALL_H - DIMS.BASE_FLOOR_H,
+          bevelEnabled: true,
+          bevelThickness: 0.55,
+          bevelSize: 0.42,
+          bevelSegments: 6,
+          curveSegments: 32
+        });
+        wallGeo.translate(0, 0, DIMS.BASE_FLOOR_H);
+        parts.push(wallGeo);
+
+        // 2B. Compact MX switch collar tower (no extra internal ribs)
+        const collarLower = createRoundedRectShape(sx, sy, DIMS.MX_TOWER_OUTER, DIMS.MX_TOWER_OUTER, 2.0);
+        const reliefHole = createRoundedRectShape(sx, sy, DIMS.MX_RELIEF_SIZE, DIMS.MX_RELIEF_SIZE, 0.6);
+        collarLower.holes.push(new THREE.Path(reliefHole.getPoints(16)));
+        const lowerCollarGeo = new THREE.ExtrudeGeometry(collarLower, {
+          depth: DIMS.LOCK_PLATE_Z0 - DIMS.BASE_FLOOR_H,
+          bevelEnabled: false
+        });
+        lowerCollarGeo.translate(0, 0, DIMS.BASE_FLOOR_H);
+        parts.push(lowerCollarGeo);
+
+        // 2C. Standard 1.5mm MX snap-in locking plate (14.1 x 14.1 mm cutout)
+        const lockPlate = createRoundedRectShape(sx, sy, DIMS.MX_TOWER_OUTER, DIMS.MX_TOWER_OUTER, 2.0);
+        const mxHole = createRoundedRectShape(sx, sy, DIMS.MX_HOLE_SIZE, DIMS.MX_HOLE_SIZE, 0.35);
+        lockPlate.holes.push(new THREE.Path(mxHole.getPoints(16)));
+        const lockPlateGeo = new THREE.ExtrudeGeometry(lockPlate, {
+          depth: DIMS.LOCK_PLATE_H,
+          bevelEnabled: false
+        });
+        lockPlateGeo.translate(0, 0, DIMS.LOCK_PLATE_Z0);
+        parts.push(lockPlateGeo);
+      } else {
+        // Solid housing mode with recessed MX cavity + locking plate
+        const lowerSolid = outerShapes.map((os) => {
+          const s = new THREE.Shape(os.getPoints(24));
+          const relief = createRoundedRectShape(sx, sy, DIMS.MX_RELIEF_SIZE, DIMS.MX_RELIEF_SIZE, 0.6);
+          s.holes.push(new THREE.Path(relief.getPoints(16)));
+          return s;
+        });
+        const lowerGeo = new THREE.ExtrudeGeometry(lowerSolid, {
+          depth: DIMS.LOCK_PLATE_Z0 - DIMS.BASE_FLOOR_H,
+          bevelEnabled: false,
+          curveSegments: 16
+        });
+        lowerGeo.translate(0, 0, DIMS.BASE_FLOOR_H);
+        parts.push(lowerGeo);
+
+        const plateSolid = outerShapes.map((os) => {
+          const s = new THREE.Shape(os.getPoints(24));
+          const mxHole = createRoundedRectShape(sx, sy, DIMS.MX_HOLE_SIZE, DIMS.MX_HOLE_SIZE, 0.35);
+          s.holes.push(new THREE.Path(mxHole.getPoints(16)));
+          return s;
+        });
+        const plateGeo = new THREE.ExtrudeGeometry(plateSolid, {
+          depth: DIMS.LOCK_PLATE_H,
+          bevelEnabled: false,
+          curveSegments: 16
+        });
+        plateGeo.translate(0, 0, DIMS.LOCK_PLATE_Z0);
+        parts.push(plateGeo);
+
+        const upperWall = createHollowWallShape(outerShapes, DIMS.BASE_WALL_THICK + 0.6);
+        const upperGeo = new THREE.ExtrudeGeometry(upperWall, {
+          depth: DIMS.BASE_WALL_H - (DIMS.LOCK_PLATE_Z0 + DIMS.LOCK_PLATE_H),
+          bevelEnabled: true,
+          bevelThickness: 0.55,
+          bevelSize: 0.42,
+          bevelSegments: 6,
+          curveSegments: 32
+        });
+        upperGeo.translate(0, 0, DIMS.LOCK_PLATE_Z0 + DIMS.LOCK_PLATE_H);
+        parts.push(upperGeo);
+      }
+
+      // 3. Keychain eyelet loop on top edge
+      let loopCenter = null;
+      if (state.hasLoop) {
+        const bb = getShapesBounds(outerShapes);
+        let anchorX = 0;
+        if (state.loopPos === 'left') anchorX = bb.minX + bb.width * 0.26;
+        else if (state.loopPos === 'right') anchorX = bb.maxX - bb.width * 0.26;
+        else anchorX = (bb.minX + bb.maxX) * 0.5;
+
+        const lx = anchorX + state.loopOffsetX;
+        const outerR = 5.4 * state.loopSize;
+        const innerR = 2.6 * state.loopSize;
+
+        // Find highest Y near lx so the eyelet attaches seamlessly to the letter top
+        let topY = bb.maxY;
+        let localMaxY = -Infinity;
+        for (const s of outerShapes) {
+          for (const p of s.getPoints(48)) {
+            if (Math.abs(p.x - lx) <= outerR + 3.5 && p.y > localMaxY) {
+              localMaxY = p.y;
+            }
+          }
+        }
+        if (localMaxY > -Infinity) topY = localMaxY;
+
+        const ly = topY + outerR * 0.48 + state.loopOffsetY;
+        const loopShape = new THREE.Shape();
+        loopShape.absarc(lx, ly, outerR, 0, Math.PI * 2, false);
+        const loopHole = new THREE.Path();
+        loopHole.absarc(lx, ly, innerR, 0, Math.PI * 2, true);
+        loopShape.holes.push(loopHole);
+
+        const loopDepth = 5.6;
+        const loopZ0 = 2.2;
+        const loopGeo = new THREE.ExtrudeGeometry(loopShape, {
+          depth: loopDepth,
+          bevelEnabled: true,
+          bevelThickness: 0.4,
+          bevelSize: 0.35,
+          bevelSegments: 2,
+          curveSegments: 24
+        });
+        loopGeo.translate(0, 0, loopZ0);
+        parts.push(loopGeo);
+
+        loopCenter = { x: lx, y: ly, z: loopZ0 + loopDepth * 0.5, innerR };
+      }
+
+      const baseGeo = mergeSafe(parts);
+      baseGeo.computeBoundingBox();
+      if (baseGeo.boundingBox) {
+        baseGeo.translate(0, 0, -baseGeo.boundingBox.min.z);
+      }
+      return { baseGeo, loopCenter };
+    }
+
+    function buildKeycapGeometry(outerShapes, letterFaceSource, detailHolePaths, switchCenter) {
+      const sx = switchCenter.x;
+      const sy = switchCenter.y;
+
+      // Keycap outer silhouette sits neatly inside the base rim with +0.3mm extra clearance (0.85mm total)
+      const keycapOuter = offsetShapesWithClipper(outerShapes, -(DIMS.BASE_WALL_THICK + 0.85), false);
+      const capShapes = keycapOuter.length ? roundShapesCorners(keycapOuter, 2, 0.9) : outerShapes;
+
+      const lowerParts = [];
+      const topH = 2.1;                          // Colored top letter layer
+      const lowerH = DIMS.KEYCAP_THICK - topH;   // Deeper lower skirt height (4.3mm) to overlap inside base wall
+
+      if (state.hollowShell) {
+        // Hollow skirt wall + slim roof plate to minimize filament usage
+        const skirtWall = createHollowWallShape(capShapes, 1.8);
+        const skirtGeo = new THREE.ExtrudeGeometry(skirtWall, {
+          depth: lowerH - 1.1,
+          bevelEnabled: false,
+          curveSegments: 16
+        });
+        lowerParts.push(skirtGeo);
+
+        const roofGeo = new THREE.ExtrudeGeometry(capShapes, {
+          depth: 1.15,
+          bevelEnabled: false,
+          curveSegments: 16
+        });
+        roofGeo.translate(0, 0, lowerH - 1.1);
+        lowerParts.push(roofGeo);
+      } else {
+        const solidLower = new THREE.ExtrudeGeometry(capShapes, {
+          depth: lowerH + 0.05,
+          bevelEnabled: false,
+          curveSegments: 16
+        });
+        lowerParts.push(solidLower);
+      }
+
+      // MX Cross-Stem Receiver Socket (+) extending downward from keycap underside
+      // At rest (KEYCAP_REST_Z = 12.7mm), socket bottom reaches Z = 12.7 + 4.3 - 4.4 = 12.6mm (fits MX stem top 13.7mm)
+      const stemLen = 4.4;
+      const stemOuter = new THREE.Shape();
+      stemOuter.absarc(sx, sy, 3.1, 0, Math.PI * 2, false);
+
+      // Cross cutout (4.15 x 1.32 mm arms for crisp FDM press-fit on Cherry/Kailh MX stems)
+      const armL = 2.08;
+      const armW = 0.66;
+      const crossHole = new THREE.Path();
+      crossHole.moveTo(sx - armW, sy + armL);
+      crossHole.lineTo(sx + armW, sy + armL);
+      crossHole.lineTo(sx + armW, sy + armW);
+      crossHole.lineTo(sx + armL, sy + armW);
+      crossHole.lineTo(sx + armL, sy - armW);
+      crossHole.lineTo(sx + armW, sy - armW);
+      crossHole.lineTo(sx + armW, sy - armL);
+      crossHole.lineTo(sx - armW, sy - armL);
+      crossHole.lineTo(sx - armW, sy - armW);
+      crossHole.lineTo(sx - armL, sy - armW);
+      crossHole.lineTo(sx - armL, sy + armW);
+      crossHole.lineTo(sx - armW, sy + armW);
+      crossHole.closePath();
+      stemOuter.holes.push(crossHole);
+
+      const stemGeo = new THREE.ExtrudeGeometry(stemOuter, {
+        depth: stemLen,
+        bevelEnabled: false,
+        curveSegments: 20
+      });
+      stemGeo.translate(0, 0, lowerH - stemLen - 0.1);
+      lowerParts.push(stemGeo);
+
+      const keycapLowerGeo = mergeSafe(lowerParts);
+
+      // Top Face (Color 2): Preserves crisp letter contour + cuts out Thai heads & English counters
+      const faceShapesRaw = letterFaceSource.length ? letterFaceSource : capShapes;
+      const faceShapes = faceShapesRaw.map((fs) => {
+        const fPts = getCleanPolyPoints(fs, 24);
+        const s = new THREE.Shape(fPts);
+        for (const hp of detailHolePaths) {
+          const hPts = getCleanPolyPoints(hp, 24);
+          if (hPts.length >= 3 && isPointInPoly(hPts[0], fPts)) {
+            s.holes.push(new THREE.Path(hPts));
+          }
+        }
+        return s;
+      });
+
+      const keycapTopGeo = new THREE.ExtrudeGeometry(faceShapes, {
+        depth: topH - 0.5,
+        bevelEnabled: true,
+        bevelThickness: 0.5,
+        bevelSize: 0.4,
+        bevelSegments: 6,
+        curveSegments: 32
+      });
+      keycapTopGeo.translate(0, 0, lowerH);
+
+      // Detail Accent Layer (Color 1): fills Thai letter heads & English counters slightly recessed
+      let detailAccentGeo = null;
+      if (detailHolePaths.length > 0) {
+        const holeShapes = detailHolePaths.map((hp) => new THREE.Shape(getCleanPolyPoints(hp, 24)));
+        const acc = new THREE.ExtrudeGeometry(holeShapes, {
+          depth: topH - 0.75,
+          bevelEnabled: false,
+          curveSegments: 24
+        });
+        acc.translate(0, 0, lowerH + 0.05);
+        detailAccentGeo = acc;
+      }
+
+      return { keycapTopGeo, keycapLowerGeo, detailAccentGeo };
+    }
+
+    function buildMechanicalSwitchMockup(switchCenter) {
+      const group = new THREE.Group();
+      const sx = switchCenter.x;
+      const sy = switchCenter.y;
+
+      // Switch lower body seated inside the MX locking plate (5.0mm deep below plate top)
+      const lowerBody = new THREE.Mesh(
+        new THREE.BoxGeometry(13.8, 13.8, 5.2),
+        matSwitchHousing
+      );
+      lowerBody.position.set(sx, sy, DIMS.LOCK_PLATE_Z0 - 2.3);
+      group.add(lowerBody);
+
+      // Switch upper housing (kept low enough so it never pokes through the pressed keycap)
+      const upperBody = new THREE.Mesh(
+        new THREE.BoxGeometry(14.8, 14.8, 3.1),
+        matSwitchHousing
+      );
+      upperBody.position.set(sx, sy, DIMS.LOCK_PLATE_Z0 + DIMS.LOCK_PLATE_H + 1.35);
+      group.add(upperBody);
+
+      // Movable MX (+) Stem Group (depresses synchronously with keycap pressDepth)
+      switchStemGroup = new THREE.Group();
+      const stemBaseZ = DIMS.LOCK_PLATE_Z0 + DIMS.LOCK_PLATE_H + 3.4;
+
+      const armA = new THREE.Mesh(new THREE.BoxGeometry(4.0, 1.25, 3.2), matSwitchStem);
+      armA.position.set(sx, sy, stemBaseZ);
+      switchStemGroup.add(armA);
+
+      const armB = new THREE.Mesh(new THREE.BoxGeometry(1.25, 4.0, 3.2), matSwitchStem);
+      armB.position.set(sx, sy, stemBaseZ);
+      switchStemGroup.add(armB);
+
+      group.add(switchStemGroup);
+      return group;
+    }
+
+    function buildCustomTextGeometry(text, fontSize, extrudeHeight) {
+      // Scale opentype em-size by 1.35 so actual letter cap height matches fontSize in mm
+      const shapes = generateTextShapes(text, fontSize * 1.35);
+      if (!shapes.length) return null;
+
+      const geo = new THREE.ExtrudeGeometry(shapes, {
+        depth: Math.max(0.4, extrudeHeight),
+        bevelEnabled: true,
+        bevelThickness: 0.2,
+        bevelSize: 0.16,
+        bevelSegments: 5,
+        curveSegments: 32
+      });
+      geo.computeBoundingBox();
+      if (geo.boundingBox) {
+        const cx = (geo.boundingBox.min.x + geo.boundingBox.max.x) * 0.5;
+        const cy = (geo.boundingBox.min.y + geo.boundingBox.max.y) * 0.5;
+        geo.translate(-cx, -cy, -geo.boundingBox.min.z);
+      }
+      return geo;
+    }
+
+    // Procedural 2D vector shape generator for all 36 Cute Decorations (normalized ~[-1, 1])
+    function createDecorShapes(type) {
+      const circle = (cx, cy, r) => {
+        const s = new THREE.Shape();
+        s.absarc(cx, cy, r, 0, Math.PI * 2, false);
+        return s;
+      };
+      const ellipse = (cx, cy, rx, ry, rot = 0) => {
+        const s = new THREE.Shape();
+        s.absellipse(cx, cy, rx, ry, 0, Math.PI * 2, false, rot);
+        return s;
+      };
+      const poly = (pts) => {
+        const s = new THREE.Shape();
+        s.moveTo(pts[0][0], pts[0][1]);
+        for (let i = 1; i < pts.length; i++) s.lineTo(pts[i][0], pts[i][1]);
+        s.closePath();
+        return s;
+      };
+      const starPoly = (points, rOut, rIn, cx = 0, cy = 0) => {
+        const pts = [];
+        for (let i = 0; i < points * 2; i++) {
+          const r = i % 2 === 0 ? rOut : rIn;
+          const a = (i * Math.PI) / points + Math.PI / 2;
+          pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
+        }
+        return poly(pts);
+      };
+      const heartShape = (scale = 1, ox = 0, oy = 0) => {
+        const s = new THREE.Shape();
+        s.moveTo(ox, oy - 0.85 * scale);
+        s.bezierCurveTo(ox - 1.15 * scale, oy - 0.1 * scale, ox - 1.15 * scale, oy + 0.95 * scale, ox, oy + 0.42 * scale);
+        s.bezierCurveTo(ox + 1.15 * scale, oy + 0.95 * scale, ox + 1.15 * scale, oy - 0.1 * scale, ox, oy - 0.85 * scale);
+        return s;
+      };
+
+      switch (type) {
+        case 'heart': return [heartShape(1.0)];
+        case 'double_heart': return [heartShape(0.72, -0.35, -0.1), heartShape(0.55, 0.45, 0.35)];
+        case 'star': return [starPoly(5, 1.0, 0.44)];
+        case 'sparkle': return [starPoly(4, 1.0, 0.25), starPoly(4, 0.42, 0.12, 0.65, 0.65)];
+        case 'sun': return [circle(0, 0, 0.55), starPoly(10, 1.0, 0.66)];
+        case 'moon': {
+          const s = new THREE.Shape();
+          s.absarc(0, 0, 0.95, 0.4, Math.PI * 2 - 0.4, false);
+          s.absarc(0.38, 0.1, 0.78, Math.PI * 2 - 0.55, 0.55, true);
+          return [s];
+        }
+        case 'planet': return [circle(0, 0, 0.58), ellipse(0, 0, 1.05, 0.24, 0.35)];
+        case 'rocket': return [
+          poly([[0, 1.0], [0.42, 0.35], [0.42, -0.55], [-0.42, -0.55], [-0.42, 0.35]]),
+          poly([[-0.42, -0.15], [-0.82, -0.75], [-0.42, -0.55]]),
+          poly([[0.42, -0.15], [0.82, -0.75], [0.42, -0.55]]),
+          poly([[-0.22, -0.55], [0.22, -0.55], [0, -1.0]])
+        ];
+        case 'bear': return [circle(0, -0.1, 0.78), circle(-0.58, 0.58, 0.34), circle(0.58, 0.58, 0.34)];
+        case 'cat': return [
+          circle(0, -0.12, 0.74),
+          poly([[-0.68, 0.15], [-0.55, 0.95], [-0.1, 0.5]]),
+          poly([[0.68, 0.15], [0.55, 0.95], [0.1, 0.5]])
+        ];
+        case 'bunny': return [
+          circle(0, -0.32, 0.64),
+          ellipse(-0.32, 0.48, 0.22, 0.56, 0.12),
+          ellipse(0.32, 0.48, 0.22, 0.56, -0.12)
+        ];
+        case 'paw': return [
+          ellipse(0, -0.3, 0.56, 0.44),
+          circle(-0.62, 0.28, 0.22),
+          circle(-0.22, 0.58, 0.23),
+          circle(0.22, 0.58, 0.23),
+          circle(0.62, 0.28, 0.22)
+        ];
+        case 'butterfly': return [
+          ellipse(-0.48, 0.32, 0.52, 0.42, -0.3),
+          ellipse(0.48, 0.32, 0.52, 0.42, 0.3),
+          ellipse(-0.4, -0.36, 0.38, 0.32, 0.3),
+          ellipse(0.4, -0.36, 0.38, 0.32, -0.3),
+          ellipse(0, 0, 0.14, 0.68)
+        ];
+        case 'fish': return [
+          ellipse(-0.12, 0, 0.76, 0.48),
+          poly([[0.48, 0], [1.0, 0.48], [1.0, -0.48]])
+        ];
+        case 'crown': return [poly([[-0.88, -0.58], [-0.95, 0.55], [-0.38, 0.0], [0, 0.78], [0.38, 0.0], [0.95, 0.55], [0.88, -0.58]])];
+        case 'tiara': return [
+          poly([[-0.92, -0.35], [-0.65, 0.25], [-0.28, -0.05], [0, 0.72], [0.28, -0.05], [0.65, 0.25], [0.92, -0.35]]),
+          circle(0, 0.8, 0.16)
+        ];
+        case 'diamond': return [poly([[-0.55, 0.72], [0.55, 0.72], [0.98, 0.2], [0, -0.95], [-0.98, 0.2]])];
+        case 'wand': return [
+          starPoly(5, 0.58, 0.26, 0.35, 0.38),
+          poly([[-0.95, -0.82], [-0.78, -0.98], [0.32, 0.18], [0.16, 0.34]])
+        ];
+        case 'castle': return [
+          poly([[-0.82, -0.82], [0.82, -0.82], [0.82, 0.28], [0.45, 0.28], [0.45, 0.65], [0.18, 0.65], [0.18, 0.28], [-0.18, 0.28], [-0.18, 0.65], [-0.45, 0.65], [-0.45, 0.28], [-0.82, 0.28]]),
+          poly([[-0.65, 0.28], [-0.32, 0.95], [0.0, 0.28]]),
+          poly([[0.0, 0.28], [0.32, 0.95], [0.65, 0.28]])
+        ];
+        case 'swan': return [
+          ellipse(0.15, -0.38, 0.72, 0.42),
+          ellipse(-0.36, 0.25, 0.18, 0.55, 0.25),
+          circle(-0.46, 0.68, 0.22)
+        ];
+        case 'lightning': return [poly([[0.15, 1.0], [-0.65, -0.05], [-0.05, -0.05], [-0.28, -1.0], [0.65, 0.12], [0.05, 0.12]])];
+        case 'shield': return [poly([[0, 0.98], [0.82, 0.65], [0.74, -0.15], [0, -0.98], [-0.74, -0.15], [-0.82, 0.65]])];
+        case 'bat': return [poly([[0, 0.32], [0.22, 0.58], [0.32, 0.25], [1.0, 0.52], [0.75, -0.35], [0.32, -0.12], [0, -0.58], [-0.32, -0.12], [-0.75, -0.35], [-1.0, 0.52], [-0.32, 0.25], [-0.22, 0.58]])];
+        case 'mask': {
+          const s = createRoundedRectShape(0, 0, 1.85, 0.78, 0.35);
+          const lEye = new THREE.Path(); lEye.absellipse(-0.42, 0, 0.26, 0.16, 0, Math.PI * 2, true, 0);
+          const rEye = new THREE.Path(); rEye.absellipse(0.42, 0, 0.26, 0.16, 0, Math.PI * 2, true, 0);
+          s.holes.push(lEye, rEye);
+          return [s];
+        }
+        case 'spider': return [
+          circle(0, -0.2, 0.42),
+          circle(0, 0.35, 0.26),
+          poly([[-0.95, 0.45], [0.95, -0.45], [0.85, -0.58], [-0.95, 0.3]]),
+          poly([[-0.95, -0.45], [0.95, 0.45], [0.85, 0.58], [-0.95, -0.3]]),
+          poly([[-0.98, 0.06], [0.98, 0.06], [0.98, -0.08], [-0.98, -0.08]])
+        ];
+        case 'sword': return [
+          poly([[0, 1.0], [0.2, 0.68], [0.16, -0.35], [-0.16, -0.35], [-0.2, 0.68]]),
+          createRoundedRectShape(0, -0.38, 0.98, 0.22, 0.08),
+          createRoundedRectShape(0, -0.72, 0.22, 0.55, 0.08)
+        ];
+        case 'music': return [
+          circle(-0.42, -0.58, 0.28),
+          circle(0.42, -0.42, 0.28),
+          createRoundedRectShape(-0.22, 0.1, 0.16, 1.25, 0.05),
+          createRoundedRectShape(0.62, 0.25, 0.16, 1.25, 0.05),
+          poly([[-0.28, 0.55], [0.7, 0.78], [0.7, 1.0], [-0.28, 0.77]])
+        ];
+        case 'coffee': return [
+          createRoundedRectShape(-0.1, -0.15, 1.15, 1.1, 0.22),
+          circle(0.58, -0.12, 0.32),
+          createRoundedRectShape(-0.1, -0.82, 1.45, 0.2, 0.08)
+        ];
+        case 'camera': {
+          const body = createRoundedRectShape(0, -0.1, 1.75, 1.15, 0.24);
+          const lens = new THREE.Path(); lens.absarc(0, -0.1, 0.32, 0, Math.PI * 2, true);
+          body.holes.push(lens);
+          return [body, createRoundedRectShape(-0.35, 0.55, 0.55, 0.26, 0.08)];
+        }
+        case 'glasses': return [
+          createRoundedRectShape(-0.48, 0, 0.74, 0.56, 0.22),
+          createRoundedRectShape(0.48, 0, 0.74, 0.56, 0.22),
+          createRoundedRectShape(0, 0.12, 0.36, 0.14, 0.05)
+        ];
+        case 'gamepad': return [
+          createRoundedRectShape(0, 0.1, 1.35, 0.82, 0.35),
+          circle(-0.55, -0.25, 0.42),
+          circle(0.55, -0.25, 0.42)
+        ];
+        case 'key': {
+          const head = circle(-0.48, 0, 0.48);
+          const h = new THREE.Path(); h.absarc(-0.48, 0, 0.18, 0, Math.PI * 2, true);
+          head.holes.push(h);
+          return [
+            head,
+            createRoundedRectShape(0.32, 0, 1.15, 0.24, 0.08),
+            createRoundedRectShape(0.65, -0.22, 0.2, 0.32, 0.05),
+            createRoundedRectShape(0.35, -0.2, 0.2, 0.28, 0.05)
+          ];
+        }
+        case 'flower': {
+          const arr = [circle(0, 0, 0.36)];
+          for (let i = 0; i < 5; i++) {
+            const a = (i * Math.PI * 2) / 5 + Math.PI / 2;
+            arr.push(circle(Math.cos(a) * 0.52, Math.sin(a) * 0.52, 0.38));
+          }
+          return arr;
+        }
+        case 'bowtie': return [
+          poly([[0, 0], [-0.95, 0.62], [-0.95, -0.62]]),
+          poly([[0, 0], [0.95, 0.62], [0.95, -0.62]]),
+          circle(0, 0, 0.26)
+        ];
+        case 'cloud': return [
+          createRoundedRectShape(0, -0.28, 1.4, 0.62, 0.28),
+          circle(-0.48, -0.1, 0.42),
+          circle(0.02, 0.16, 0.52),
+          circle(0.52, -0.12, 0.38)
+        ];
+        case 'icecream': return [
+          poly([[-0.48, -0.05], [0.48, -0.05], [0, -1.0]]),
+          circle(0, 0.22, 0.52),
+          circle(0, 0.65, 0.36)
+        ];
+        default: return [starPoly(5, 1.0, 0.45)];
+      }
+    }
+
+    function buildDecorationGeometry(dec) {
+      const unitShapes = createDecorShapes(dec.type);
+      if (!unitShapes.length) return null;
+
+      const radius = dec.size * 0.5;
+      const scaledShapes = unitShapes.map((s) => {
+        const pts = s.getPoints(18).map((p) => new THREE.Vector2(p.x * radius, p.y * radius));
+        const ns = new THREE.Shape(pts);
+        for (const h of s.holes) {
+          ns.holes.push(new THREE.Path(h.getPoints(14).map((p) => new THREE.Vector2(p.x * radius, p.y * radius))));
+        }
+        return ns;
+      });
+
+      const geo = new THREE.ExtrudeGeometry(scaledShapes, {
+        depth: Math.max(0.4, dec.height),
+        bevelEnabled: true,
+        bevelThickness: 0.14,
+        bevelSize: 0.1,
+        bevelSegments: 2,
+        curveSegments: 14
+      });
+      geo.computeBoundingBox();
+      if (geo.boundingBox) {
+        geo.translate(0, 0, -geo.boundingBox.min.z);
+      }
+      return geo;
+    }
+
+    /**
+     * Helper: builds a chunky Spring O-Ring (ห่วง O-สปริง) with spring gate cutout & hinge pin
+     * centered at (cx, cy, cz) in the XY plane.
+     */
+    function createOSpringMeshGroup(cx, cy, cz, radius = 11.2, tube = 2.05) {
+      const g = new THREE.Group();
+      g.position.set(cx, cy, cz);
+
+      // Main ring body (~300 deg arc)
+      const mainArc = Math.PI * 1.66;
+      const bodyGeo = new THREE.TorusGeometry(radius, tube, 18, 42, mainArc);
+      const bodyMesh = new THREE.Mesh(bodyGeo, matMetalRing);
+      // Place gate on the lower-right side (around -30 deg)
+      bodyMesh.rotation.z = 0.08;
+      bodyMesh.castShadow = true;
+      g.add(bodyMesh);
+
+      // Spring-loaded gate segment (~52 deg arc, slightly thinner for visible seam)
+      const gateGeo = new THREE.TorusGeometry(radius, tube * 0.88, 16, 16, Math.PI * 0.29);
+      const gateMesh = new THREE.Mesh(gateGeo, matMetalRing);
+      gateMesh.rotation.z = mainArc + 0.13;
+      gateMesh.castShadow = true;
+      g.add(gateMesh);
+
+      // Small circular hinge rivet pin on the gate pivot
+      const pivotAngle = mainArc + 0.11;
+      const pinGeo = new THREE.CylinderGeometry(tube * 0.42, tube * 0.42, tube * 2.12, 14);
+      pinGeo.rotateX(Math.PI / 2);
+      const pinMesh = new THREE.Mesh(pinGeo, matMetalRing);
+      pinMesh.position.set(Math.cos(pivotAngle) * radius, Math.sin(pivotAngle) * radius, 0);
+      g.add(pinMesh);
+
+      return g;
+    }
+
+    /**
+     * Builds a realistic 3D keychain hardware preview threading THROUGH the eyelet hole:
+     * - 'o-spring': Colorful chunky Spring O-Ring (ห่วง O-สปริง)
+     * - 'u-spin':   Swivel U-Spin Carabiner Clasp + O-Spring Ring (พวงกุญแจ U-Spin + O-สปริง)
+     * - 'classic':  Classic slim split keychain ring
+     */
+    function buildMetalKeychainRing(loopCenter) {
+      const group = new THREE.Group();
+      if (!loopCenter || !state.showMetalRing) return group;
+
+      // 1. Vertical jump ring in YZ plane passing cleanly THROUGH the eyelet hole
+      const jumpR = 4.4;
+      const jumpTube = state.ringStyle === 'classic' ? 0.85 : 1.05;
+      const jumpY = loopCenter.y + loopCenter.innerR + jumpR - 1.5;
+      const jumpRing = new THREE.Mesh(new THREE.TorusGeometry(jumpR, jumpTube, 14, 32), matMetalRing);
+      jumpRing.rotation.y = Math.PI / 2;
+      jumpRing.position.set(loopCenter.x, jumpY, loopCenter.z);
+      jumpRing.castShadow = true;
+      group.add(jumpRing);
+
+      const jumpTopY = jumpY + jumpR;
+
+      if (state.ringStyle === 'classic') {
+        // Classic slim split ring
+        const mainR = 11.5;
+        const mainTube = 1.35;
+        const mainRing = new THREE.Mesh(new THREE.TorusGeometry(mainR, mainTube, 18, 48), matMetalRing);
+        mainRing.position.set(loopCenter.x, jumpTopY + mainR - 1.6, loopCenter.z);
+        mainRing.castShadow = true;
+        group.add(mainRing);
+        return group;
+      }
+
+      if (state.ringStyle === 'o-spring') {
+        // Chunky Spring O-Ring matching reference image 1
+        const oRadius = 11.4;
+        const oTube = 2.05;
+        const oRing = createOSpringMeshGroup(loopCenter.x, jumpTopY + oRadius - 1.8, loopCenter.z, oRadius, oTube);
+        group.add(oRing);
+        return group;
+      }
+
+      if (state.ringStyle === 'u-spin') {
+        // U-Spin Swivel Clasp + O-Spring Ring matching reference image 2
+        const oRadius = 10.6;
+        const oTube = 1.95;
+        const oCenterY = jumpTopY + oRadius - 1.6;
+        const oRing = createOSpringMeshGroup(loopCenter.x, oCenterY, loopCenter.z, oRadius, oTube);
+        group.add(oRing);
+
+        // Connecting loop + swivel collar sitting on top of the O-Spring ring
+        const swivelLinkY = oCenterY + oRadius + 2.2;
+        const linkRing = new THREE.Mesh(new THREE.TorusGeometry(3.8, 1.0, 12, 24), matMetalRing);
+        linkRing.rotation.y = Math.PI / 2;
+        linkRing.position.set(loopCenter.x, swivelLinkY, loopCenter.z);
+        linkRing.castShadow = true;
+        group.add(linkRing);
+
+        // Swivel dome + neck post
+        const swivelBaseY = swivelLinkY + 3.6;
+        const dome = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 2.2, 2.6, 18), matMetalRing);
+        dome.position.set(loopCenter.x, swivelBaseY, loopCenter.z);
+        dome.castShadow = true;
+        group.add(dome);
+
+        // Rectangular U-Spin clasp housing block
+        const boxH = 7.4;
+        const boxW = 9.2;
+        const boxD = 3.6;
+        const boxY = swivelBaseY + 1.2 + boxH / 2;
+        const housingShape = createRoundedRectShape(0, 0, boxW, boxH, 1.4);
+        const housingGeo = new THREE.ExtrudeGeometry(housingShape, {
+          depth: boxD - 0.8,
+          bevelEnabled: true,
+          bevelThickness: 0.4,
+          bevelSize: 0.35,
+          bevelSegments: 2
+        });
+        housingGeo.translate(loopCenter.x, boxY, loopCenter.z - (boxD - 0.8) / 2);
+        const housingMesh = new THREE.Mesh(housingGeo, matMetalRing);
+        housingMesh.castShadow = true;
+        group.add(housingMesh);
+
+        // Rivet pin on the U-Spin block
+        const rivet = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, boxD + 0.5, 16), matMetalRing);
+        rivet.rotation.x = Math.PI / 2;
+        rivet.position.set(loopCenter.x + 2.2, boxY + 1.4, loopCenter.z);
+        group.add(rivet);
+
+        // U-shaped carabiner hook arch (left spine + top semicircular arch + right catch lip)
+        const hookTube = 1.45;
+        const archR = 5.4;
+        const legBaseY = boxY + boxH / 2 - 0.6;
+        const legH = 11.5;
+        const archCenterY = legBaseY + legH;
+
+        // Left straight spine
+        const leftLeg = new THREE.Mesh(new THREE.CylinderGeometry(hookTube, hookTube, legH, 14), matMetalRing);
+        leftLeg.position.set(loopCenter.x - archR, legBaseY + legH / 2, loopCenter.z);
+        leftLeg.castShadow = true;
+        group.add(leftLeg);
+
+        // Top U-arch (180 deg)
+        const topArch = new THREE.Mesh(new THREE.TorusGeometry(archR, hookTube, 14, 28, Math.PI), matMetalRing);
+        topArch.position.set(loopCenter.x, archCenterY, loopCenter.z);
+        topArch.castShadow = true;
+        group.add(topArch);
+
+        // Short right hook catch
+        const rightStub = new THREE.Mesh(new THREE.CylinderGeometry(hookTube, hookTube, 2.4, 14), matMetalRing);
+        rightStub.position.set(loopCenter.x + archR, archCenterY - 1.2, loopCenter.z);
+        rightStub.castShadow = true;
+        group.add(rightStub);
+
+        // Spring gate bar on the right side (angled slightly inward from the block up to the catch)
+        const gateLen = legH - 1.6;
+        const gateBar = new THREE.Mesh(new THREE.CylinderGeometry(hookTube * 0.82, hookTube * 0.82, gateLen, 12), matMetalRing);
+        gateBar.position.set(loopCenter.x + archR - 0.7, legBaseY + gateLen / 2 + 0.2, loopCenter.z);
+        gateBar.rotation.z = -0.11;
+        gateBar.castShadow = true;
+        group.add(gateBar);
+
+        return group;
+      }
+
+      return group;
+    }
+
+    /**
+     * Builds a crisp 3D cm ruler/scale grid card positioned right behind the clicker (Z = -0.35mm).
+     * Attached to `rootGroup` so it rotates seamlessly in 3D space along with the model.
+     */
+    function buildScaleGridPlane(baseBB) {
+      const group = new THREE.Group();
+      if (!state.showScaleGrid || !baseBB) return group;
+
+      const modelW = baseBB.max.x - baseBB.min.x;
+      const modelH = baseBB.max.y - baseBB.min.y;
+
+      // Determine how many centimeters to show on X and Y (minimum 6 cm, auto-expands if scaled larger)
+      const cmCols = Math.max(6, Math.ceil(modelW / 10) + 1);
+      const cmRows = Math.max(6, Math.ceil(modelH / 10) + 1);
+
+      const padLeft = 11;   // mm margin on left for Y-axis cm numbers
+      const padBottom = 10; // mm margin on bottom for X-axis cm numbers
+      const padRight = 5;
+      const padTop = 6;
+
+      const totalW = padLeft + cmCols * 10 + padRight;
+      const totalH = padBottom + cmRows * 10 + padTop;
+
+      const pxPerMm = 12;
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(totalW * pxPerMm);
+      canvas.height = Math.round(totalH * pxPerMm);
+      const ctx = canvas.getContext('2d');
+
+      const toX = (mm) => (padLeft + mm) * pxPerMm;
+      const toY = (mm) => canvas.height - (padBottom + mm) * pxPerMm;
+
+      // Rounded translucent white ruler card background
+      const rPx = 3.5 * pxPerMm;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.90)';
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(rPx, 2);
+      ctx.lineTo(canvas.width - rPx, 2);
+      ctx.quadraticCurveTo(canvas.width - 2, 2, canvas.width - 2, rPx);
+      ctx.lineTo(canvas.width - 2, canvas.height - rPx);
+      ctx.quadraticCurveTo(canvas.width - 2, canvas.height - 2, canvas.width - rPx, canvas.height - 2);
+      ctx.lineTo(rPx, canvas.height - 2);
+      ctx.quadraticCurveTo(2, canvas.height - 2, 2, canvas.height - rPx);
+      ctx.lineTo(2, rPx);
+      ctx.quadraticCurveTo(2, 2, rPx, 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Half-cm (5mm) subtle grid lines
+      ctx.strokeStyle = 'rgba(203, 213, 225, 0.55)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (let x = 5; x < cmCols * 10; x += 10) {
+        ctx.moveTo(toX(x), toY(0));
+        ctx.lineTo(toX(x), toY(cmRows * 10));
+      }
+      for (let y = 5; y < cmRows * 10; y += 10) {
+        ctx.moveTo(toX(0), toY(y));
+        ctx.lineTo(toX(cmCols * 10), toY(y));
+      }
+      ctx.stroke();
+
+      // Main 1 cm (10mm) grid lines
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.72)';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      for (let c = 0; c <= cmCols; c++) {
+        ctx.moveTo(toX(c * 10), toY(0));
+        ctx.lineTo(toX(c * 10), toY(cmRows * 10));
+      }
+      for (let r = 0; r <= cmRows; r++) {
+        ctx.moveTo(toX(0), toY(r * 10));
+        ctx.lineTo(toX(cmCols * 10), toY(r * 10));
+      }
+      ctx.stroke();
+
+      // Axis labels (cm numbers)
+      ctx.fillStyle = '#475569';
+      ctx.font = `700 ${Math.round(3.6 * pxPerMm)}px Prompt, sans-serif`;
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      for (let r = 1; r <= cmRows; r++) {
+        ctx.fillText(String(r), toX(-2.2), toY(r * 10));
+      }
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      for (let c = 0; c <= cmCols; c++) {
+        ctx.fillText(String(c), toX(c * 10), toY(-2.2));
+      }
+
+      // Origin unit label ("ซม.")
+      ctx.fillStyle = '#64748b';
+      ctx.font = `600 ${Math.round(3.0 * pxPerMm)}px Prompt, sans-serif`;
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'top';
+      ctx.fillText('ซม.', toX(-2.5), toY(-2.0));
+
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+      tex.encoding = THREE.sRGBEncoding;
+
+      const planeGeo = new THREE.PlaneGeometry(totalW, totalH);
+      const planeMat = new THREE.MeshBasicMaterial({
+        map: tex,
+        transparent: true,
+        side: THREE.DoubleSide,
+        depthWrite: false
+      });
+      const planeMesh = new THREE.Mesh(planeGeo, planeMat);
+
+      // Align grid origin (0, 0 cm) right to the bottom-left of the model's bounding box
+      const originX = baseBB.min.x;
+      const originY = baseBB.min.y;
+      const planeCenterX = originX - padLeft + totalW / 2;
+      const planeCenterY = originY - padBottom + totalH / 2;
+      planeMesh.position.set(planeCenterX, planeCenterY, -0.45);
+      group.add(planeMesh);
+
+      return group;
+    }
+
+    // =========================================================================
+    // 8. REBUILD 3D MODEL & VIEW MODE CONTROLLER
+    // =========================================================================
+    function clearGroup(group) {
+      while (group.children.length > 0) {
+        const child = group.children[0];
+        group.remove(child);
+        if (child.geometry) child.geometry.dispose();
+      }
+    }
+
+    function rebuild3DModel() {
+      if (!fonts.en || !fonts.th) return;
+
+      clearGroup(scaleGridGroup);
+      clearGroup(baseGroup);
+      clearGroup(switchMockupGroup);
+      clearGroup(keycapFaceGroup);
+      clearGroup(keycapDetailGroup);
+      clearGroup(textGroup);
+      clearGroup(decorGroup);
+      clearGroup(metalRingGroup);
+
+      printableGeos.base = null;
+      printableGeos.keycapOnly = null;
+      printableGeos.keycapTopOnly = null;
+      printableGeos.keycapLowerAndAccents = null;
+      printableGeos.textOnly = null;
+      printableGeos.keycapPlusText = null;
+      printableGeos.fullAssembly = null;
+      printableGeos.rawKeycapTop = null;
+      printableGeos.rawKeycapLower = null;
+      printableGeos.rawDetailAccent = null;
+      printableGeos.rawTextAndDecorOnCap = null;
+
+      const { outerShapes, letterFaceSource, detailHolePaths, switchCenter } = getNormalizedBaseLetterShapes(state.letter);
+      if (!outerShapes.length) return;
+
+      // 1. Base Housing (Color 1)
+      const { baseGeo, loopCenter } = buildBaseHousingGeometry(outerShapes, switchCenter);
+      const baseMesh = new THREE.Mesh(baseGeo, matColor1BaseAndText);
+      baseMesh.castShadow = true;
+      baseMesh.receiveShadow = true;
+      baseGroup.add(baseMesh);
+      printableGeos.base = baseGeo;
+
+      // 2. Mechanical MX Switch Preview Mockup
+      switchMockupGroup.add(buildMechanicalSwitchMockup(switchCenter));
+
+      // 3. Keycap (Color 2 top face + selectable Color 1/2 lower rim & stem + Color 1 Detail Accents)
+      const { keycapTopGeo, keycapLowerGeo, detailAccentGeo } = buildKeycapGeometry(
+        outerShapes,
+        letterFaceSource,
+        detailHolePaths,
+        switchCenter
+      );
+
+      const keycapTopMesh = new THREE.Mesh(keycapTopGeo, matColor2Keycap);
+      keycapTopMesh.castShadow = true;
+      keycapTopMesh.receiveShadow = true;
+      keycapTopMesh.userData.isClickableKeycap = true;
+      keycapFaceGroup.add(keycapTopMesh);
+
+      const lowerMat = state.color1KeycapBase ? matColor1BaseAndText : matColor2Keycap;
+      const keycapLowerMesh = new THREE.Mesh(keycapLowerGeo, lowerMat);
+      keycapLowerMesh.castShadow = true;
+      keycapLowerMesh.receiveShadow = true;
+      keycapLowerMesh.userData.isClickableKeycap = true;
+      keycapFaceGroup.add(keycapLowerMesh);
+
+      if (detailAccentGeo) {
+        const accentMat = state.color1KeycapBase ? matColor1BaseAndText : matColor2Keycap;
+        const accentMesh = new THREE.Mesh(detailAccentGeo, accentMat);
+        accentMesh.receiveShadow = true;
+        accentMesh.userData.isClickableKeycap = true;
+        keycapDetailGroup.add(accentMesh);
+      }
+
+      const keycapGeo = mergeSafe([keycapLowerGeo.clone(), keycapTopGeo.clone()]);
+
+      // Save separate Z=0 geometries for No-AMS glue-together workflow
+      const topOnlyFlat = keycapTopGeo.clone();
+      topOnlyFlat.computeBoundingBox();
+      if (topOnlyFlat.boundingBox) {
+        topOnlyFlat.translate(0, 0, -topOnlyFlat.boundingBox.min.z);
+      }
+      printableGeos.keycapTopOnly = topOnlyFlat;
+
+      const lowerAndAccParts = [keycapLowerGeo.clone()];
+      if (detailAccentGeo) lowerAndAccParts.push(detailAccentGeo.clone());
+      const lowerAndAccMerged = mergeSafe(lowerAndAccParts);
+      lowerAndAccMerged.computeBoundingBox();
+      if (lowerAndAccMerged.boundingBox) {
+        lowerAndAccMerged.translate(0, 0, -lowerAndAccMerged.boundingBox.min.z);
+      }
+      printableGeos.keycapLowerAndAccents = lowerAndAccMerged;
+
+      // Save raw aligned sub-parts for Multi-Color .3MF export
+      printableGeos.rawKeycapTop = keycapTopGeo.clone();
+      printableGeos.rawKeycapLower = keycapLowerGeo.clone();
+      printableGeos.rawDetailAccent = detailAccentGeo ? detailAccentGeo.clone() : null;
+
+      // 4A. Custom Raised Name Text (Color 1)
+      let transformedTextForCap = null;
+      let flatTextForExport = null;
+      const trimmedText = (state.customText || '').trim();
+      if (trimmedText.length > 0) {
+        const rawTextGeo = buildCustomTextGeometry(trimmedText, state.textSize, state.textHeight);
+        if (rawTextGeo) {
+          const rotRad = THREE.MathUtils.degToRad(state.textRotation);
+
+          transformedTextForCap = rawTextGeo.clone();
+          transformedTextForCap.rotateZ(rotRad);
+          transformedTextForCap.translate(state.textX, state.textY, DIMS.KEYCAP_THICK - 0.2);
+
+          const textMesh = new THREE.Mesh(transformedTextForCap, matColor1BaseAndText);
+          textMesh.castShadow = true;
+          textMesh.receiveShadow = true;
+          textMesh.userData.isClickableKeycap = true;
+          textGroup.add(textMesh);
+
+          flatTextForExport = rawTextGeo.clone();
+          flatTextForExport.rotateZ(rotRad);
+          flatTextForExport.computeBoundingBox();
+          if (flatTextForExport.boundingBox) {
+            flatTextForExport.translate(0, 0, -flatTextForExport.boundingBox.min.z);
+          }
+        }
+      }
+
+      // 4B. Special Cute Decorations (Stars, Hearts, Mini Bear, etc. in Color 1)
+      const decorCapGeos = [];
+      const decorFlatGeos = [];
+      state.decorations.forEach((dec) => {
+        const rawDecGeo = buildDecorationGeometry(dec);
+        if (!rawDecGeo) return;
+        const rotRad = THREE.MathUtils.degToRad(dec.rotation);
+
+        const capCopy = rawDecGeo.clone();
+        capCopy.rotateZ(rotRad);
+        capCopy.translate(dec.x, dec.y, DIMS.KEYCAP_THICK - 0.2);
+
+        const decMesh = new THREE.Mesh(capCopy, matColor1BaseAndText);
+        decMesh.castShadow = true;
+        decMesh.receiveShadow = true;
+        decMesh.userData.isClickableKeycap = true;
+        decorGroup.add(decMesh);
+        decorCapGeos.push(capCopy);
+
+        const flatCopy = rawDecGeo.clone();
+        flatCopy.rotateZ(rotRad);
+        flatCopy.translate(dec.x, dec.y, 0);
+        flatCopy.computeBoundingBox();
+        if (flatCopy.boundingBox) {
+          flatCopy.translate(0, 0, -flatCopy.boundingBox.min.z);
+        }
+        decorFlatGeos.push(flatCopy);
+      });
+
+      // Combine text + decorations for the separate Color 1 export (No-AMS glue-together) & 3MF
+      const textAndDecorFlat = [];
+      const textAndDecorOnCap = [];
+      if (flatTextForExport) {
+        const positionedText = flatTextForExport.clone();
+        positionedText.translate(state.textX, state.textY, 0);
+        textAndDecorFlat.push(positionedText);
+      }
+      if (transformedTextForCap) {
+        textAndDecorOnCap.push(transformedTextForCap.clone());
+      }
+      decorFlatGeos.forEach((g) => textAndDecorFlat.push(g));
+      decorCapGeos.forEach((g) => textAndDecorOnCap.push(g.clone()));
+
+      if (textAndDecorFlat.length > 0) {
+        const mergedTextDecor = mergeSafe(textAndDecorFlat);
+        mergedTextDecor.computeBoundingBox();
+        if (mergedTextDecor.boundingBox) {
+          mergedTextDecor.translate(0, 0, -mergedTextDecor.boundingBox.min.z);
+        }
+        printableGeos.textOnly = mergedTextDecor;
+      }
+      if (textAndDecorOnCap.length > 0) {
+        printableGeos.rawTextAndDecorOnCap = mergeSafe(textAndDecorOnCap);
+      }
+
+      // 5. Metal Keychain Ring Mockup (preview only)
+      if (loopCenter) {
+        metalRingGroup.add(buildMetalKeychainRing(loopCenter));
+      }
+
+      // Prepare Z=0 printable STL copies for Keycap Only, Keycap+Text, and Full Assembly
+      const keycapFlat = keycapGeo.clone();
+      keycapFlat.computeBoundingBox();
+      const keycapMinZ = keycapFlat.boundingBox ? keycapFlat.boundingBox.min.z : 0;
+      keycapFlat.translate(0, 0, -keycapMinZ);
+      printableGeos.keycapOnly = keycapFlat;
+
+      const capPlusTextParts = [keycapGeo.clone()];
+      if (detailAccentGeo) capPlusTextParts.push(detailAccentGeo.clone());
+      if (transformedTextForCap) capPlusTextParts.push(transformedTextForCap.clone());
+      decorCapGeos.forEach((g) => capPlusTextParts.push(g.clone()));
+      const capPlusTextMerged = mergeSafe(capPlusTextParts);
+      capPlusTextMerged.computeBoundingBox();
+      if (capPlusTextMerged.boundingBox) {
+        capPlusTextMerged.translate(0, 0, -capPlusTextMerged.boundingBox.min.z);
+      }
+      printableGeos.keycapPlusText = capPlusTextMerged;
+
+      const fullParts = [baseGeo.clone()];
+      const capAtRest = keycapGeo.clone();
+      capAtRest.translate(0, 0, DIMS.KEYCAP_REST_Z);
+      fullParts.push(capAtRest);
+      if (detailAccentGeo) {
+        const accAtRest = detailAccentGeo.clone();
+        accAtRest.translate(0, 0, DIMS.KEYCAP_REST_Z);
+        fullParts.push(accAtRest);
+      }
+      if (transformedTextForCap) {
+        const txtAtRest = transformedTextForCap.clone();
+        txtAtRest.translate(0, 0, DIMS.KEYCAP_REST_Z);
+        fullParts.push(txtAtRest);
+      }
+      decorCapGeos.forEach((g) => {
+        const dAtRest = g.clone();
+        dAtRest.translate(0, 0, DIMS.KEYCAP_REST_Z);
+        fullParts.push(dAtRest);
+      });
+      const fullMerged = mergeSafe(fullParts);
+      fullMerged.computeBoundingBox();
+      if (fullMerged.boundingBox) {
+        fullMerged.translate(0, 0, -fullMerged.boundingBox.min.z);
+      }
+      printableGeos.fullAssembly = fullMerged;
+
+      // Update live dimensions badge
+      baseGeo.computeBoundingBox();
+      const bb = baseGeo.boundingBox;
+      const wCm = ((bb.max.x - bb.min.x) / 10).toFixed(1);
+      const hCm = ((bb.max.y - bb.min.y) / 10).toFixed(1);
+      document.getElementById('badge-dimensions').textContent = `ขนาด ~${wCm} × ${hCm} ซม.`;
+
+      // Build 3D cm scale grid behind the piece (rotates with model)
+      if (state.showScaleGrid) {
+        scaleGridGroup.add(buildScaleGridPlane(bb));
+      }
+
+      // Update live PLA filament weight estimate (PLA density ~1.24 g/cm³ = 0.00124 g/mm³)
+      const baseVol = computeGeometryVolumeMm3(printableGeos.base);
+      const capVol = computeGeometryVolumeMm3(printableGeos.keycapPlusText);
+      const totalGrams = ((baseVol + capVol) * 0.00124).toFixed(1);
+      const filBadge = document.getElementById('filament-estimate-badge');
+      const expGrams = document.getElementById('export-filament-grams');
+      if (filBadge) filBadge.textContent = `~${totalGrams} กรัม (PLA)`;
+      if (expGrams) expGrams.textContent = `~${totalGrams} กรัม`;
+
+      // Update live switch-center status indicator
+      const statusEl = document.getElementById('switch-center-status');
+      if (statusEl) {
+        const sxStr = switchCenter.x.toFixed(1);
+        const syStr = switchCenter.y.toFixed(1);
+        if (switchCenter.isExactCenter && switchCenter.fitsCleanly) {
+          statusEl.className = 'text-[11px] px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 font-medium';
+          statusEl.textContent = `✅ สวิตช์อยู่กึ่งกลางตัวอักษรพอดี (0.0, 0.0 มม.)`;
+        } else if (state.switchMode === 'force-center' && !switchCenter.fitsCleanly) {
+          statusEl.className = 'text-[11px] px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-200 font-medium';
+          statusEl.textContent = `⚠️ ล็อกกลาง (0, 0) แต่ตัวอักษรเล็กเกินขอบสวิตช์ · ลองเพิ่มขนาดตัวอักษร`;
+        } else {
+          statusEl.className = 'text-[11px] px-3 py-2 rounded-xl bg-sky-500/15 border border-sky-500/30 text-sky-200 font-medium';
+          statusEl.textContent = `🎯 สวิตช์ชิดกลางที่สุด (${sxStr}, ${syStr} มม.) · เพิ่มขนาดได้หากต้องการเข้ากลาง`;
+        }
+      }
+
+      applyViewModePositions();
+    }
+
+    function applyViewModePositions() {
+      if (state.viewMode === 'exploded') {
+        baseGroup.position.z = 0;
+        switchMockupGroup.position.z = 18;
+        keycapAssemblyGroup.position.z = DIMS.KEYCAP_REST_Z + 38 - state.pressDepth;
+        metalRingGroup.position.z = 0;
+      } else {
+        baseGroup.position.z = 0;
+        switchMockupGroup.position.z = 0;
+        keycapAssemblyGroup.position.z = DIMS.KEYCAP_REST_Z - state.pressDepth;
+        metalRingGroup.position.z = 0;
+      }
+      if (switchStemGroup) {
+        switchStemGroup.position.z = -state.pressDepth;
+      }
+    }
+
+    function setCameraPreset(preset) {
+      if (preset === 'front') {
+        camera.position.set(0, -10, 108);
+        controls.target.set(0, 3, 8);
+      } else if (preset === 'iso') {
+        camera.position.set(32, -58, 84);
+        controls.target.set(0, 2, 8);
+      } else if (preset === 'bottom') {
+        camera.position.set(16, -26, -98);
+        controls.target.set(0, 0, 5);
+      }
+      controls.update();
+    }
+
+    // =========================================================================
+    // 9. STL & MULTI-COLOR 3MF EXPORTER (BAMBU STUDIO / ORCASLICER / PRUSASLICER)
+    // =========================================================================
+    const gdriveState = {
+      clientId: localStorage.getItem('lc3d_gdrive_client_id') || '',
+      accessToken: null,
+      tokenClient: null,
+      folderId: null,
+      autoUploadOnDownload: true
+    };
+
+    function updateGDriveUI() {
+      const statusEl = document.getElementById('gdrive-status-text');
+      const connectBtn = document.getElementById('btn-gdrive-connect');
+      if (!statusEl || !connectBtn) return;
+
+      if (gdriveState.accessToken) {
+        statusEl.textContent = '✅ เชื่อมต่อแล้ว · บันทึกลงโฟลเดอร์ LetterClicker_3D_Exports';
+        statusEl.className = 'text-[10px] text-emerald-300 font-medium';
+        connectBtn.textContent = 'เชื่อมต่อแล้ว ✓';
+        connectBtn.className = 'px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold transition cursor-pointer shrink-0';
+      } else if (gdriveState.clientId) {
+        statusEl.textContent = 'พร้อมเชื่อมต่อ · กดปุ่มเพื่อล็อกอินบัญชี Google Drive';
+        statusEl.className = 'text-[10px] text-sky-300';
+        connectBtn.textContent = 'เชื่อมต่อ Drive';
+        connectBtn.className = 'px-2.5 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-bold transition cursor-pointer shrink-0';
+      } else {
+        statusEl.textContent = 'กรุณาใส่ Google Client ID (กด "ตั้งค่า Client ID" ด้านล่าง)';
+        statusEl.className = 'text-[10px] text-amber-300';
+        connectBtn.textContent = 'ตั้งค่า & เชื่อมต่อ';
+        connectBtn.className = 'px-2.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-bold transition cursor-pointer shrink-0';
+      }
+    }
+
+    function connectGoogleDrive(onConnectedCallback = null) {
+      if (!gdriveState.clientId) {
+        const panel = document.getElementById('gdrive-config-panel');
+        if (panel) panel.classList.remove('hidden');
+        showToast('กรุณากรอก Google OAuth Client ID ก่อนเชื่อมต่อ');
+        return;
+      }
+      if (typeof google === 'undefined' || !google.accounts || !google.accounts.oauth2) {
+        showToast('กำลังโหลด Google Identity Services กรุณาลองอีกครั้ง');
+        return;
+      }
+
+      gdriveState.tokenClient = google.accounts.oauth2.initTokenClient({
+        client_id: gdriveState.clientId,
+        scope: 'https://www.googleapis.com/auth/drive.file',
+        callback: (tokenResponse) => {
+          if (tokenResponse && tokenResponse.access_token) {
+            gdriveState.accessToken = tokenResponse.access_token;
+            gdriveState.folderId = null;
+            updateGDriveUI();
+            showToast('เชื่อมต่อ Google Drive สำเร็จ!');
+            if (typeof onConnectedCallback === 'function') onConnectedCallback();
+          }
+        }
+      });
+
+      gdriveState.tokenClient.requestAccessToken({ prompt: gdriveState.accessToken ? '' : 'consent' });
+    }
+
+    async function ensureGDriveFolder() {
+      if (gdriveState.folderId) return gdriveState.folderId;
+      const folderName = 'LetterClicker_3D_Exports';
+      const query = encodeURIComponent(`name='${folderName}' and mimeType='application/vnd.google-apps.folder' and trashed=false`);
+      const searchRes = await fetch(`https://www.googleapis.com/drive/v3/files?q=${query}&fields=files(id,name)`, {
+        headers: { Authorization: `Bearer ${gdriveState.accessToken}` }
+      });
+      if (searchRes.status === 401) {
+        gdriveState.accessToken = null;
+        updateGDriveUI();
+        throw new Error('TOKEN_EXPIRED');
+      }
+      const searchData = await searchRes.json();
+      if (searchData.files && searchData.files.length > 0) {
+        gdriveState.folderId = searchData.files[0].id;
+        return gdriveState.folderId;
+      }
+
+      // Create dedicated folder in user's Google Drive
+      const createRes = await fetch('https://www.googleapis.com/drive/v3/files', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${gdriveState.accessToken}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          name: folderName,
+          mimeType: 'application/vnd.google-apps.folder'
+        })
+      });
+      const folderData = await createRes.json();
+      gdriveState.folderId = folderData.id;
+      return gdriveState.folderId;
+    }
+
+    async function uploadBlobToGoogleDrive(blob, filename, mimeType = 'application/octet-stream') {
+      if (!gdriveState.accessToken) return null;
+      try {
+        showToast(`☁️ กำลังส่ง ${filename} ไปยัง Google Drive...`);
+        const folderId = await ensureGDriveFolder();
+
+        const metadata = {
+          name: filename,
+          mimeType,
+          parents: folderId ? [folderId] : []
+        };
+
+        const form = new FormData();
+        form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
+        form.append('file', blob);
+
+        const uploadRes = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${gdriveState.accessToken}` },
+          body: form
+        });
+
+        if (uploadRes.status === 401) {
+          gdriveState.accessToken = null;
+          updateGDriveUI();
+          showToast('เซสชัน Google Drive หมดอายุ กรุณากดเชื่อมต่อใหม่');
+          return null;
+        }
+        if (!uploadRes.ok) throw new Error(`HTTP ${uploadRes.status}`);
+
+        const fileInfo = await uploadRes.json();
+        showToast(`☁️ บันทึก ${filename} ลง Google Drive สำเร็จ!`);
+        return fileInfo;
+      } catch (err) {
+        console.error('Google Drive upload error:', err);
+        showToast('ส่งไฟล์ขึ้น Google Drive ไม่สำเร็จ กรุณาลองใหม่');
+        return null;
+      }
+    }
+
+    function downloadBlob(blob, filename, mimeType = 'application/octet-stream') {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1200);
+
+      // Automatically sync to Google Drive if connected & enabled
+      if (gdriveState.accessToken && gdriveState.autoUploadOnDownload) {
+        uploadBlobToGoogleDrive(blob, filename, mimeType);
+      }
+    }
+
+    function downloadSTL(geometry, filename) {
+      if (!geometry || !geometry.attributes || !geometry.attributes.position) {
+        showToast('ยังไม่มีข้อมูลชิ้นส่วนนี้สำหรับส่งออก');
+        return;
+      }
+      try {
+        const exporter = new THREE.STLExporter();
+        const mesh = new THREE.Mesh(geometry);
+        const binarySTL = exporter.parse(mesh, { binary: true });
+        const blob = new Blob([binarySTL], { type: 'application/octet-stream' });
+        downloadBlob(blob, filename, 'application/sla');
+        if (!gdriveState.accessToken || !gdriveState.autoUploadOnDownload) {
+          showToast(`ดาวน์โหลด ${filename} สำเร็จ!`);
+        }
+      } catch (err) {
+        console.error('STL export error:', err);
+        showToast('เกิดข้อผิดพลาดระหว่างสร้างไฟล์ STL');
+      }
+    }
+
+    /**
+     * Builds a standards-compliant Multi-Color .3MF archive (using JSZip) with:
+     * - BaseMaterial color definitions (Color 1 & Color 2 hex values)
+     * - Separate colored sub-objects & multi-component build items so Bambu Studio /
+     *   OrcaSlicer / PrusaSlicer automatically recognizes the exact filament colors!
+     */
+    async function generateMultiColor3MFBlob(partsList) {
+      if (typeof JSZip === 'undefined') {
+        showToast('ไม่พบไลบรารี JSZip สำหรับสร้างไฟล์ 3MF');
+        return null;
+      }
+      const validParts = partsList.filter((p) => p.geometry && p.geometry.attributes && p.geometry.attributes.position);
+      if (!validParts.length) {
+        showToast('ยังไม่มีข้อมูลชิ้นส่วนสำหรับส่งออก 3MF');
+        return null;
+      }
+
+      const zip = new JSZip();
+
+      // 1. [Content_Types].xml
+      zip.file(
+        '[Content_Types].xml',
+        `<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>
+</Types>`
+      );
+
+      // 2. _rels/.rels
+      zip.folder('_rels').file(
+        '.rels',
+        `<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>
+</Relationships>`
+      );
+
+      // Normalize hex colors to #RRGGBBFF format required by 3MF Core Spec
+      const to3mfHex = (hex) => {
+        const clean = (hex || '#ffffff').replace('#', '').trim();
+        return `#${clean.length === 6 ? clean : 'ffffff'}FF`.toUpperCase();
+      };
+      const hexColor1 = to3mfHex(state.colorBase);
+      const hexColor2 = to3mfHex(state.colorKeycap);
+
+      // Build XML meshes for each colored sub-part
+      let objectsXml = '';
+      let nextObjId = 2;
+      const groupedComponents = {}; // groupKey -> array of { objId, tx, ty, tz }
+
+      validParts.forEach((part) => {
+        const nonIdx = part.geometry.index ? part.geometry.toNonIndexed() : part.geometry;
+        const pos = nonIdx.attributes.position;
+        const vertCount = pos.count;
+
+        const vertMap = new Map();
+        const uniqueVerts = [];
+        const triIndices = [];
+
+        for (let i = 0; i < vertCount; i++) {
+          const x = Number(pos.getX(i).toFixed(4));
+          const y = Number(pos.getY(i).toFixed(4));
+          const z = Number(pos.getZ(i).toFixed(4));
+          const key = `${x},${y},${z}`;
+          let vIdx = vertMap.get(key);
+          if (vIdx === undefined) {
+            vIdx = uniqueVerts.length;
+            vertMap.set(key, vIdx);
+            uniqueVerts.push(`        <vertex x="${x}" y="${y}" z="${z}"/>`);
+          }
+          triIndices.push(vIdx);
+        }
+
+        const pid = 1;
+        const pindex = part.colorIndex;
+        const triangles = [];
+        for (let i = 0; i < triIndices.length; i += 3) {
+          const v1 = triIndices[i];
+          const v2 = triIndices[i + 1];
+          const v3 = triIndices[i + 2];
+          if (v1 !== v2 && v2 !== v3 && v1 !== v3) {
+            triangles.push(`        <triangle v1="${v1}" v2="${v2}" v3="${v3}" pid="${pid}" p1="${pindex}"/>`);
+          }
+        }
+
+        const objId = nextObjId++;
+        objectsXml += `    <object id="${objId}" name="${part.name}" type="model" pid="${pid}" pindex="${pindex}">
+      <mesh>
+        <vertices>
+${uniqueVerts.join('\n')}
+        </vertices>
+        <triangles>
+${triangles.join('\n')}
+        </triangles>
+      </mesh>
+    </object>\n`;
+
+        const grp = part.group || `single_${objId}`;
+        if (!groupedComponents[grp]) groupedComponents[grp] = [];
+        groupedComponents[grp].push({
+          objId,
+          tx: part.tx || 0,
+          ty: part.ty || 0,
+          tz: part.tz || 0
+        });
+      });
+
+      let buildItemsXml = '';
+      Object.entries(groupedComponents).forEach(([grpName, comps]) => {
+        if (comps.length === 1) {
+          const c = comps[0];
+          buildItemsXml += `    <item objectid="${c.objId}" transform="1 0 0 0 1 0 0 0 1 ${c.tx} ${c.ty} ${c.tz}"/>\n`;
+        } else {
+          const parentId = nextObjId++;
+          const compLines = comps
+            .map((c) => `        <component objectid="${c.objId}" transform="1 0 0 0 1 0 0 0 1 ${c.tx} ${c.ty} ${c.tz}"/>`)
+            .join('\n');
+          objectsXml += `    <object id="${parentId}" name="${grpName}" type="model">
+      <components>
+${compLines}
+      </components>
+    </object>\n`;
+          buildItemsXml += `    <item objectid="${parentId}"/>\n`;
+        }
+      });
+
+      const modelXml = `<?xml version="1.0" encoding="UTF-8"?>
+<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
+  <metadata name="Application">LetterClicker3DStudio</metadata>
+  <resources>
+    <basematerials id="1">
+      <base name="Color1_Base_And_Text" displaycolor="${hexColor1}"/>
+      <base name="Color2_Keycap_Face" displaycolor="${hexColor2}"/>
+    </basematerials>
+${objectsXml}  </resources>
+  <build>
+${buildItemsXml}  </build>
+</model>`;
+
+      zip.folder('3D').file('3dmodel.model', modelXml);
+      return await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+    }
+
+    async function downloadMultiColor3MF(partsList, filename) {
+      try {
+        const blob = await generateMultiColor3MFBlob(partsList);
+        if (!blob) return;
+        downloadBlob(blob, filename, 'application/vnd.ms-package.3dmanufacturing-3dmodel+xml');
+        if (!gdriveState.accessToken || !gdriveState.autoUploadOnDownload) {
+          showToast(`ดาวน์โหลด ${filename} (พร้อมสี 3MF) สำเร็จ!`);
+        }
+      } catch (err) {
+        console.error('3MF export error:', err);
+        showToast('เกิดข้อผิดพลาดระหว่างสร้างไฟล์ 3MF');
+      }
+    }
+
+    // =========================================================================
+    // 10. UI RENDERERS, CLICK TRIGGER & TOAST HELPERS
+    // =========================================================================
+    let toastTimer = null;
+    function showToast(msg) {
+      const box = document.getElementById('toast-box');
+      const msgEl = document.getElementById('toast-msg');
+      if (!box || !msgEl) return;
+      msgEl.textContent = msg;
+      box.classList.remove('opacity-0', 'pointer-events-none');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        box.classList.add('opacity-0', 'pointer-events-none');
+      }, 2600);
+    }
+
+    function triggerClickPress() {
+      playClickSound(true);
+      state.targetPressDepth = DIMS.KEYCAP_TRAVEL;
+      setTimeout(() => {
+        playClickSound(false);
+        state.targetPressDepth = 0;
+      }, 145);
+    }
+
+    function renderLetterGrid() {
+      const grid = document.getElementById('letter-grid');
+      if (!grid) return;
+      grid.innerHTML = '';
+
+      const list = state.langTab === 'th' ? THAI_CONSONANTS : EN_LETTERS;
+      list.forEach((ch) => {
+        const active = state.letter === ch;
+        const btn = document.createElement('button');
+        btn.textContent = ch;
+        btn.className = active
+          ? 'h-9 rounded-xl font-bold text-sm bg-pink-500 text-white shadow shadow-pink-500/30 transition cursor-pointer'
+          : 'h-9 rounded-xl font-bold text-sm bg-slate-900 hover:bg-slate-700 text-slate-200 border border-slate-700/80 transition cursor-pointer';
+        btn.addEventListener('click', () => {
+          state.letter = ch;
+          renderLetterGrid();
+          applySmartAutoLayout(state.letter, state.customText);
+          rebuild3DModel();
+        });
+        grid.appendChild(btn);
+      });
+
+      const enBtn = document.getElementById('lang-btn-en');
+      const thBtn = document.getElementById('lang-btn-th');
+      if (state.langTab === 'en') {
+        enBtn.className = 'px-2.5 py-1 rounded-md font-bold bg-pink-500 text-white transition cursor-pointer';
+        thBtn.className = 'px-2.5 py-1 rounded-md font-bold text-slate-400 hover:text-white transition cursor-pointer';
+      } else {
+        thBtn.className = 'px-2.5 py-1 rounded-md font-bold bg-pink-500 text-white transition cursor-pointer';
+        enBtn.className = 'px-2.5 py-1 rounded-md font-bold text-slate-400 hover:text-white transition cursor-pointer';
+      }
+      document.getElementById('badge-selected-letter').textContent = state.letter;
+    }
+
+    function renderColorSwatches() {
+      const baseWrap = document.getElementById('swatches-base');
+      const capWrap = document.getElementById('swatches-keycap');
+      baseWrap.innerHTML = '';
+      capWrap.innerHTML = '';
+
+      BAMBU_SWATCHES.forEach((sw) => {
+        // Base swatch
+        const b1 = document.createElement('button');
+        b1.title = sw.name;
+        const active1 = state.colorBase.toLowerCase() === sw.hex.toLowerCase();
+        b1.style.backgroundColor = sw.hex;
+        b1.className = `h-8 rounded-xl border-2 transition cursor-pointer ${
+          active1 ? 'border-pink-400 scale-105 ring-2 ring-pink-500/40' : 'border-slate-600/80 hover:scale-105'
+        }`;
+        b1.addEventListener('click', () => {
+          state.colorBase = sw.hex;
+          document.getElementById('color-base').value = sw.hex;
+          matColor1BaseAndText.color.set(sw.hex);
+          renderColorSwatches();
+        });
+        baseWrap.appendChild(b1);
+
+        // Keycap swatch
+        const b2 = document.createElement('button');
+        b2.title = sw.name;
+        const active2 = state.colorKeycap.toLowerCase() === sw.hex.toLowerCase();
+        b2.style.backgroundColor = sw.hex;
+        b2.className = `h-8 rounded-xl border-2 transition cursor-pointer ${
+          active2 ? 'border-pink-400 scale-105 ring-2 ring-pink-500/40' : 'border-slate-600/80 hover:scale-105'
+        }`;
+        b2.addEventListener('click', () => {
+          state.colorKeycap = sw.hex;
+          document.getElementById('color-keycap').value = sw.hex;
+          matColor2Keycap.color.set(sw.hex);
+          renderColorSwatches();
+        });
+        capWrap.appendChild(b2);
+      });
+    }
+
+    function renderRingSwatches() {
+      const ringWrap = document.getElementById('swatches-ring');
+      if (!ringWrap) return;
+      ringWrap.innerHTML = '';
+
+      RING_SWATCHES.forEach((sw) => {
+        const btn = document.createElement('button');
+        btn.title = sw.name;
+        const active = state.ringColor.toLowerCase() === sw.hex.toLowerCase();
+        btn.style.backgroundColor = sw.hex;
+        btn.className = `h-7 rounded-lg border-2 transition cursor-pointer ${
+          active ? 'border-pink-400 scale-110 ring-2 ring-pink-500/40' : 'border-slate-600/80 hover:scale-105'
+        }`;
+        btn.addEventListener('click', () => {
+          state.ringColor = sw.hex;
+          document.getElementById('color-ring').value = sw.hex;
+          updateRingMaterial(sw.hex);
+          renderRingSwatches();
+        });
+        ringWrap.appendChild(btn);
+      });
+    }
+
+    function updateFontPresetButtons() {
+      document.querySelectorAll('.font-preset-btn').forEach((btn) => {
+        const active = btn.dataset.font === state.fontPreset;
+        btn.className = active
+          ? 'font-preset-btn p-2.5 rounded-xl text-left border border-pink-500 bg-pink-500/20 text-white transition cursor-pointer'
+          : 'font-preset-btn p-2.5 rounded-xl text-left border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-300 transition cursor-pointer';
+      });
+    }
+
+    function syncTransformUI() {
+      document.getElementById('slider-text-size').value = state.textSize;
+      document.getElementById('val-text-size').textContent = `${state.textSize.toFixed(1)} มม.`;
+
+      document.getElementById('slider-text-rot').value = state.textRotation;
+      document.getElementById('val-text-rot').textContent = `${state.textRotation}°`;
+
+      document.getElementById('slider-text-x').value = state.textX;
+      document.getElementById('val-text-x').textContent = `${state.textX >= 0 ? '+' : ''}${state.textX.toFixed(1)} มม.`;
+
+      document.getElementById('slider-text-y').value = state.textY;
+      document.getElementById('val-text-y').textContent = `${state.textY >= 0 ? '+' : ''}${state.textY.toFixed(1)} มม.`;
+
+      document.getElementById('slider-text-height').value = state.textHeight;
+      document.getElementById('val-text-height').textContent = `${state.textHeight.toFixed(1)} มม.`;
+
+      const scalePct = Math.round(state.overallScale * 100);
+      document.getElementById('slider-overall-scale').value = scalePct;
+      document.getElementById('val-overall-scale').textContent = `${scalePct}%`;
+
+      const chunkPct = Math.round(state.chunkiness * 100);
+      document.getElementById('slider-chunkiness').value = chunkPct;
+      document.getElementById('val-chunkiness').textContent = `${chunkPct}%`;
+
+      const loopSizePct = Math.round(state.loopSize * 100);
+      document.getElementById('slider-loop-size').value = loopSizePct;
+      document.getElementById('val-loop-size').textContent = `${loopSizePct}%`;
+
+      document.getElementById('slider-loop-x').value = state.loopOffsetX;
+      document.getElementById('val-loop-x').textContent = `${state.loopOffsetX >= 0 ? '+' : ''}${state.loopOffsetX.toFixed(1)} มม.`;
+
+      document.getElementById('slider-loop-y').value = state.loopOffsetY;
+      document.getElementById('val-loop-y').textContent = `${state.loopOffsetY >= 0 ? '+' : ''}${state.loopOffsetY.toFixed(1)} มม.`;
+    }
+
+    // =========================================================================
+    // 10B. DECORATIONS UI MANAGER
+    // =========================================================================
+    let nextDecorUid = 1;
+
+    function addDecoration(type) {
+      const idx = state.decorations.length;
+      // Gently stagger initial placement so multiple icons don't stack on top of each other
+      const presetOffsets = [
+        { x: -11.0, y: 11.0 },
+        { x: 11.0, y: 11.0 },
+        { x: -11.0, y: -11.0 },
+        { x: 0.0, y: 12.0 },
+        { x: 0.0, y: -12.0 }
+      ];
+      const pos = presetOffsets[idx % presetOffsets.length];
+      const item = {
+        id: nextDecorUid++,
+        type,
+        size: 8.5,
+        x: pos.x,
+        y: pos.y,
+        rotation: 0,
+        height: 1.2
+      };
+      state.decorations.push(item);
+      state.selectedDecorId = item.id;
+      renderActiveDecorList();
+      syncDecorEditorUI();
+      rebuild3DModel();
+      const meta = DECOR_CATALOG.find((d) => d.type === type);
+      showToast(`เพิ่ม ${meta ? meta.emoji + ' ' + meta.label : 'ของตกแต่ง'} ลงบนปุ่มกดแล้ว!`);
+    }
+
+    function renderDecorCatalog() {
+      const tabsWrap = document.getElementById('decor-category-tabs');
+      if (tabsWrap) {
+        tabsWrap.innerHTML = '';
+        DECOR_CATEGORIES.forEach((cat) => {
+          const active = state.decorCategory === cat.id;
+          const tab = document.createElement('button');
+          tab.className = active
+            ? 'px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-pink-500 text-white shadow transition cursor-pointer'
+            : 'px-2.5 py-1 rounded-xl text-[11px] font-medium bg-slate-900 hover:bg-slate-700 text-slate-300 border border-slate-700 transition cursor-pointer';
+          tab.textContent = `${cat.emoji} ${cat.label}`;
+          tab.addEventListener('click', () => {
+            state.decorCategory = cat.id;
+            renderDecorCatalog();
+          });
+          tabsWrap.appendChild(tab);
+        });
+      }
+
+      const grid = document.getElementById('decor-catalog-grid');
+      if (!grid) return;
+      grid.innerHTML = '';
+
+      const filtered =
+        state.decorCategory === 'all'
+          ? DECOR_CATALOG
+          : DECOR_CATALOG.filter((item) => item.category === state.decorCategory);
+
+      filtered.forEach((item) => {
+        const btn = document.createElement('button');
+        btn.className = 'flex flex-col items-center justify-center gap-1 py-2.5 px-1.5 rounded-xl bg-slate-900 hover:bg-pink-500/20 border border-slate-700 hover:border-pink-500/60 text-slate-200 transition cursor-pointer active:scale-95';
+        btn.innerHTML = `<span class="text-lg leading-none">${item.emoji}</span><span class="text-[10px] font-medium">${item.label}</span>`;
+        btn.addEventListener('click', () => addDecoration(item.type));
+        grid.appendChild(btn);
+      });
+    }
+
+    function renderActiveDecorList() {
+      const wrap = document.getElementById('decor-active-list');
+      const countBadge = document.getElementById('decor-count-badge');
+      const clearBtn = document.getElementById('btn-clear-all-decor');
+      if (!wrap) return;
+
+      countBadge.textContent = `${state.decorations.length} ชิ้น`;
+      clearBtn.classList.toggle('hidden', state.decorations.length === 0);
+
+      if (state.decorations.length === 0) {
+        wrap.innerHTML = '<p class="text-xs text-slate-500 italic">ยังไม่ได้เพิ่มของตกแต่ง · กดเลือกสัญลักษณ์ด้านบนได้เลย</p>';
+        return;
+      }
+
+      wrap.innerHTML = '';
+      state.decorations.forEach((dec, idx) => {
+        const meta = DECOR_CATALOG.find((d) => d.type === dec.type) || { emoji: '✨', label: dec.type };
+        const active = dec.id === state.selectedDecorId;
+        const chip = document.createElement('div');
+        chip.className = active
+          ? 'inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-xl text-xs font-semibold bg-pink-500 text-white shadow cursor-pointer transition'
+          : 'inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-xl text-xs font-medium bg-slate-900 hover:bg-slate-700 text-slate-200 border border-slate-700 cursor-pointer transition';
+
+        const labelSpan = document.createElement('span');
+        labelSpan.textContent = `${meta.emoji} ${meta.label} #${idx + 1}`;
+        chip.appendChild(labelSpan);
+
+        const delBtn = document.createElement('button');
+        delBtn.textContent = '×';
+        delBtn.title = 'ลบ';
+        delBtn.className = 'w-5 h-5 rounded-lg hover:bg-black/25 flex items-center justify-center text-sm leading-none cursor-pointer';
+        delBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          state.decorations = state.decorations.filter((d) => d.id !== dec.id);
+          if (state.selectedDecorId === dec.id) {
+            state.selectedDecorId = state.decorations.length ? state.decorations[state.decorations.length - 1].id : null;
+          }
+          renderActiveDecorList();
+          syncDecorEditorUI();
+          rebuild3DModel();
+        });
+        chip.appendChild(delBtn);
+
+        chip.addEventListener('click', () => {
+          state.selectedDecorId = dec.id;
+          renderActiveDecorList();
+          syncDecorEditorUI();
+        });
+        wrap.appendChild(chip);
+      });
+    }
+
+    function syncDecorEditorUI() {
+      const panel = document.getElementById('decor-editor-panel');
+      if (!panel) return;
+      const dec = state.decorations.find((d) => d.id === state.selectedDecorId);
+      if (!dec) {
+        panel.classList.add('hidden');
+        return;
+      }
+      panel.classList.remove('hidden');
+      const meta = DECOR_CATALOG.find((d) => d.type === dec.type) || { emoji: '✨', label: dec.type };
+      document.getElementById('decor-editor-icon').textContent = meta.emoji;
+      document.getElementById('decor-editor-title').textContent = `ปรับแต่ง: ${meta.label}`;
+
+      document.getElementById('slider-decor-size').value = dec.size;
+      document.getElementById('val-decor-size').textContent = `${dec.size.toFixed(1)} มม.`;
+
+      document.getElementById('slider-decor-rot').value = dec.rotation;
+      document.getElementById('val-decor-rot').textContent = `${dec.rotation}°`;
+
+      document.getElementById('slider-decor-x').value = dec.x;
+      document.getElementById('val-decor-x').textContent = `${dec.x >= 0 ? '+' : ''}${dec.x.toFixed(1)} มม.`;
+
+      document.getElementById('slider-decor-y').value = dec.y;
+      document.getElementById('val-decor-y').textContent = `${dec.y >= 0 ? '+' : ''}${dec.y.toFixed(1)} มม.`;
+
+      document.getElementById('slider-decor-height').value = dec.height;
+      document.getElementById('val-decor-height').textContent = `${dec.height.toFixed(1)} มม.`;
+    }
+
+    function bindEvents() {
+      // Navigation Tabs
+      document.querySelectorAll('.tab-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const tab = btn.dataset.tab;
+          document.querySelectorAll('.tab-btn').forEach((b) => {
+            const active = b.dataset.tab === tab;
+            b.className = active
+              ? 'tab-btn active flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-xl text-[11px] font-medium bg-pink-500 text-white shadow transition cursor-pointer'
+              : 'tab-btn flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-xl text-[11px] font-medium text-slate-400 hover:text-white hover:bg-slate-800/70 transition cursor-pointer';
+          });
+          document.querySelectorAll('.tab-panel').forEach((p) => p.classList.add('hidden'));
+          document.getElementById(`tab-${tab}`).classList.remove('hidden');
+        });
+      });
+
+      // Custom Text Input
+      const textInput = document.getElementById('input-custom-text');
+      textInput.addEventListener('input', (e) => {
+        state.customText = e.target.value;
+        document.getElementById('char-counter').textContent = `${state.customText.length}/8`;
+        if (state.autoPickLetter) {
+          const picked = extractPrimaryCharacter(state.customText);
+          if (picked && picked.char !== state.letter) {
+            state.letter = picked.char;
+            state.langTab = picked.lang;
+            renderLetterGrid();
+            applySmartAutoLayout(state.letter, state.customText);
+          }
+        }
+        rebuild3DModel();
+      });
+
+      document.getElementById('btn-clear-text').addEventListener('click', () => {
+        textInput.value = '';
+        state.customText = '';
+        document.getElementById('char-counter').textContent = '0/8';
+        rebuild3DModel();
+      });
+
+      document.getElementById('toggle-auto-letter').addEventListener('change', (e) => {
+        state.autoPickLetter = e.target.checked;
+      });
+
+      // Bilingual Sample Presets
+      document.querySelectorAll('.preset-chip').forEach((chip) => {
+        chip.addEventListener('click', () => {
+          const p = JSON.parse(chip.dataset.preset);
+          state.letter = p.letter;
+          state.customText = p.text;
+          state.langTab = /[\u0E00-\u0E7F]/.test(p.letter) ? 'th' : 'en';
+          state.colorKeycap = p.cap;
+          state.colorBase = p.base;
+
+          textInput.value = p.text;
+          document.getElementById('char-counter').textContent = `${p.text.length}/8`;
+          document.getElementById('color-keycap').value = p.cap;
+          document.getElementById('color-base').value = p.base;
+          matColor2Keycap.color.set(p.cap);
+          matColor1BaseAndText.color.set(p.base);
+
+          renderLetterGrid();
+          renderColorSwatches();
+          applySmartAutoLayout(state.letter, state.customText);
+          rebuild3DModel();
+        });
+      });
+
+      // Language Switcher (EN / TH)
+      document.getElementById('lang-btn-en').addEventListener('click', () => {
+        state.langTab = 'en';
+        renderLetterGrid();
+      });
+      document.getElementById('lang-btn-th').addEventListener('click', () => {
+        state.langTab = 'th';
+        renderLetterGrid();
+      });
+
+      // Font Style Selector (4 Presets)
+      document.querySelectorAll('.font-preset-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          loadFontPreset(btn.dataset.font, false);
+        });
+      });
+
+      // Color Pickers
+      document.getElementById('color-base').addEventListener('input', (e) => {
+        state.colorBase = e.target.value;
+        matColor1BaseAndText.color.set(state.colorBase);
+        renderColorSwatches();
+      });
+      document.getElementById('color-keycap').addEventListener('input', (e) => {
+        state.colorKeycap = e.target.value;
+        matColor2Keycap.color.set(state.colorKeycap);
+        renderColorSwatches();
+      });
+
+      document.getElementById('toggle-keycap-base-color1').addEventListener('change', (e) => {
+        state.color1KeycapBase = e.target.checked;
+        rebuild3DModel();
+      });
+
+      // Keychain Loop & Metal Ring Controls
+      document.getElementById('toggle-loop').addEventListener('change', (e) => {
+        state.hasLoop = e.target.checked;
+        document.getElementById('loop-controls').classList.toggle('opacity-40', !state.hasLoop);
+        rebuild3DModel();
+      });
+
+      document.querySelectorAll('.loop-pos-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.loopPos = btn.dataset.loopPos;
+          state.loopOffsetX = 0;
+          state.loopOffsetY = 0;
+          document.querySelectorAll('.loop-pos-btn').forEach((b) => {
+            const active = b.dataset.loopPos === state.loopPos;
+            b.className = active
+              ? 'loop-pos-btn py-2 px-2 rounded-xl text-xs font-medium bg-pink-500/20 border border-pink-500 text-pink-200 transition cursor-pointer'
+              : 'loop-pos-btn py-2 px-2 rounded-xl text-xs font-medium bg-slate-900 border border-slate-700 text-slate-300 hover:text-white transition cursor-pointer';
+          });
+          syncTransformUI();
+          rebuild3DModel();
+        });
+      });
+
+      document.getElementById('slider-loop-size').addEventListener('input', (e) => {
+        state.loopSize = parseInt(e.target.value, 10) / 100;
+        syncTransformUI();
+        rebuild3DModel();
+      });
+
+      document.getElementById('slider-loop-x').addEventListener('input', (e) => {
+        state.loopOffsetX = parseFloat(e.target.value);
+        syncTransformUI();
+        rebuild3DModel();
+      });
+
+      document.getElementById('slider-loop-y').addEventListener('input', (e) => {
+        state.loopOffsetY = parseFloat(e.target.value);
+        syncTransformUI();
+        rebuild3DModel();
+      });
+
+      document.getElementById('btn-reset-loop').addEventListener('click', () => {
+        state.loopSize = 1.0;
+        state.loopOffsetX = 0;
+        state.loopOffsetY = 0;
+        syncTransformUI();
+        rebuild3DModel();
+      });
+
+      document.getElementById('toggle-metal-ring').addEventListener('change', (e) => {
+        state.showMetalRing = e.target.checked;
+        document.getElementById('ring-style-controls').classList.toggle('opacity-40', !state.showMetalRing);
+        rebuild3DModel();
+      });
+
+      document.querySelectorAll('.ring-style-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.ringStyle = btn.dataset.ringStyle;
+          document.querySelectorAll('.ring-style-btn').forEach((b) => {
+            const active = b.dataset.ringStyle === state.ringStyle;
+            b.className = active
+              ? 'ring-style-btn py-2 px-1.5 rounded-xl text-[11px] font-semibold bg-pink-500/20 border border-pink-500 text-pink-200 transition cursor-pointer'
+              : 'ring-style-btn py-2 px-1.5 rounded-xl text-[11px] font-semibold bg-slate-950 border border-slate-700 text-slate-300 hover:text-white transition cursor-pointer';
+          });
+          rebuild3DModel();
+        });
+      });
+
+      document.getElementById('color-ring').addEventListener('input', (e) => {
+        state.ringColor = e.target.value;
+        updateRingMaterial(state.ringColor);
+        renderRingSwatches();
+      });
+
+      // 3D CM Scale Grid Toggle Button
+      const scaleBtn = document.getElementById('btn-toggle-scale');
+      if (scaleBtn) {
+        scaleBtn.addEventListener('click', () => {
+          state.showScaleGrid = !state.showScaleGrid;
+          scaleBtn.className = state.showScaleGrid
+            ? 'px-3 py-1.5 rounded-full shadow-md border text-xs font-bold transition cursor-pointer bg-pink-500 text-white border-pink-400 hover:bg-pink-400'
+            : 'px-3 py-1.5 rounded-full shadow-md border text-xs font-bold transition cursor-pointer bg-white/95 text-slate-700 border-slate-200 hover:bg-white';
+          rebuild3DModel();
+        });
+      }
+
+      // Transform & Layout Sliders
+      document.getElementById('btn-auto-layout').addEventListener('click', () => {
+        applySmartAutoLayout(state.letter, state.customText);
+        rebuild3DModel();
+        showToast('จัดวางตำแหน่งชื่ออัตโนมัติเรียบร้อย!');
+      });
+
+      document.getElementById('slider-text-size').addEventListener('input', (e) => {
+        state.textSize = parseFloat(e.target.value);
+        syncTransformUI();
+        rebuild3DModel();
+      });
+
+      document.getElementById('slider-text-rot').addEventListener('input', (e) => {
+        state.textRotation = parseInt(e.target.value, 10);
+        syncTransformUI();
+        rebuild3DModel();
+      });
+
+      document.querySelectorAll('.rot-quick').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.textRotation = parseInt(btn.dataset.rot, 10);
+          syncTransformUI();
+          rebuild3DModel();
+        });
+      });
+
+      document.getElementById('slider-text-x').addEventListener('input', (e) => {
+        state.textX = parseFloat(e.target.value);
+        syncTransformUI();
+        rebuild3DModel();
+      });
+
+      document.getElementById('slider-text-y').addEventListener('input', (e) => {
+        state.textY = parseFloat(e.target.value);
+        syncTransformUI();
+        rebuild3DModel();
+      });
+
+      document.getElementById('slider-text-height').addEventListener('input', (e) => {
+        state.textHeight = parseFloat(e.target.value);
+        syncTransformUI();
+        rebuild3DModel();
+      });
+
+      // Overall Scale & Switch Centering Controls
+      document.getElementById('toggle-fill-gaps').addEventListener('change', (e) => {
+        state.fillGaps = e.target.checked;
+        rebuild3DModel();
+      });
+
+      document.getElementById('toggle-hollow-shell').addEventListener('change', (e) => {
+        state.hollowShell = e.target.checked;
+        rebuild3DModel();
+      });
+
+      document.getElementById('slider-overall-scale').addEventListener('input', (e) => {
+        state.overallScale = parseInt(e.target.value, 10) / 100;
+        syncTransformUI();
+        rebuild3DModel();
+      });
+
+      document.getElementById('slider-chunkiness').addEventListener('input', (e) => {
+        state.chunkiness = parseInt(e.target.value, 10) / 100;
+        syncTransformUI();
+        rebuild3DModel();
+      });
+
+      document.querySelectorAll('.switch-mode-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.switchMode = btn.dataset.switchMode;
+          document.querySelectorAll('.switch-mode-btn').forEach((b) => {
+            const active = b.dataset.switchMode === state.switchMode;
+            b.className = active
+              ? 'switch-mode-btn py-2 px-2.5 rounded-xl text-[11px] font-semibold border border-pink-500 bg-pink-500/20 text-pink-200 transition cursor-pointer'
+              : 'switch-mode-btn py-2 px-2.5 rounded-xl text-[11px] font-semibold border border-slate-700 bg-slate-900 text-slate-300 hover:text-white transition cursor-pointer';
+          });
+          rebuild3DModel();
+        });
+      });
+
+      document.getElementById('btn-autofit-center').addEventListener('click', () => {
+        autoFitScaleForCenterSwitch();
+      });
+
+      // Decoration Editor Controls
+      document.getElementById('btn-clear-all-decor').addEventListener('click', () => {
+        state.decorations = [];
+        state.selectedDecorId = null;
+        renderActiveDecorList();
+        syncDecorEditorUI();
+        rebuild3DModel();
+      });
+
+      document.getElementById('btn-dup-decor').addEventListener('click', () => {
+        const src = state.decorations.find((d) => d.id === state.selectedDecorId);
+        if (!src) return;
+        const copy = {
+          ...src,
+          id: nextDecorUid++,
+          x: Math.min(22, src.x + 4),
+          y: Math.max(-22, src.y - 4)
+        };
+        state.decorations.push(copy);
+        state.selectedDecorId = copy.id;
+        renderActiveDecorList();
+        syncDecorEditorUI();
+        rebuild3DModel();
+      });
+
+      document.getElementById('btn-del-decor').addEventListener('click', () => {
+        if (!state.selectedDecorId) return;
+        state.decorations = state.decorations.filter((d) => d.id !== state.selectedDecorId);
+        state.selectedDecorId = state.decorations.length ? state.decorations[state.decorations.length - 1].id : null;
+        renderActiveDecorList();
+        syncDecorEditorUI();
+        rebuild3DModel();
+      });
+
+      document.getElementById('slider-decor-size').addEventListener('input', (e) => {
+        const dec = state.decorations.find((d) => d.id === state.selectedDecorId);
+        if (!dec) return;
+        dec.size = parseFloat(e.target.value);
+        syncDecorEditorUI();
+        rebuild3DModel();
+      });
+
+      document.getElementById('slider-decor-rot').addEventListener('input', (e) => {
+        const dec = state.decorations.find((d) => d.id === state.selectedDecorId);
+        if (!dec) return;
+        dec.rotation = parseInt(e.target.value, 10);
+        syncDecorEditorUI();
+        rebuild3DModel();
+      });
+
+      document.getElementById('slider-decor-x').addEventListener('input', (e) => {
+        const dec = state.decorations.find((d) => d.id === state.selectedDecorId);
+        if (!dec) return;
+        dec.x = parseFloat(e.target.value);
+        syncDecorEditorUI();
+        rebuild3DModel();
+      });
+
+      document.getElementById('slider-decor-y').addEventListener('input', (e) => {
+        const dec = state.decorations.find((d) => d.id === state.selectedDecorId);
+        if (!dec) return;
+        dec.y = parseFloat(e.target.value);
+        syncDecorEditorUI();
+        rebuild3DModel();
+      });
+
+      document.getElementById('slider-decor-height').addEventListener('input', (e) => {
+        const dec = state.decorations.find((d) => d.id === state.selectedDecorId);
+        if (!dec) return;
+        dec.height = parseFloat(e.target.value);
+        syncDecorEditorUI();
+        rebuild3DModel();
+      });
+
+      // View Mode Switcher & Camera Presets
+      document.querySelectorAll('.view-mode-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.viewMode = btn.dataset.view;
+          document.querySelectorAll('.view-mode-btn').forEach((b) => {
+            const active = b.dataset.view === state.viewMode;
+            b.className = active
+              ? 'view-mode-btn px-3 py-1 rounded-full text-xs font-semibold bg-pink-500 text-white shadow transition cursor-pointer'
+              : 'view-mode-btn px-3 py-1 rounded-full text-xs font-semibold text-slate-300 hover:text-white transition cursor-pointer';
+          });
+          applyViewModePositions();
+          if (state.viewMode === 'bottom') setCameraPreset('bottom');
+          else if (state.viewMode === 'exploded') setCameraPreset('iso');
+        });
+      });
+
+      document.querySelectorAll('.cam-preset-btn').forEach((btn) => {
+        btn.addEventListener('click', () => setCameraPreset(btn.dataset.cam));
+      });
+
+      // Click Test Button & 3D Raycast Tap on Keycap
+      document.getElementById('btn-click-test').addEventListener('click', triggerClickPress);
+
+      const raycaster = new THREE.Raycaster();
+      const pointer = new THREE.Vector2();
+      let downPos = { x: 0, y: 0 };
+
+      renderer.domElement.addEventListener('pointerdown', (e) => {
+        downPos = { x: e.clientX, y: e.clientY };
+      });
+      renderer.domElement.addEventListener('pointerup', (e) => {
+        if (Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 6) return;
+        const rect = renderer.domElement.getBoundingClientRect();
+        pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+        raycaster.setFromCamera(pointer, camera);
+        const hits = raycaster.intersectObjects(keycapAssemblyGroup.children, true);
+        if (hits.length > 0) {
+          triggerClickPress();
+        }
+      });
+
+      // STL & 3MF Export Buttons
+      const safeTag = () => `${state.letter}_${(state.customText || 'NoName').replace(/[^a-zA-Z0-9\u0E00-\u0E7F]/g, '')}`;
+
+      // Google Drive Connection & Bundle Upload Controls
+      const clientIdInput = document.getElementById('input-gdrive-client-id');
+      if (clientIdInput && gdriveState.clientId) clientIdInput.value = gdriveState.clientId;
+      updateGDriveUI();
+
+      document.getElementById('btn-gdrive-config-toggle').addEventListener('click', () => {
+        document.getElementById('gdrive-config-panel').classList.toggle('hidden');
+      });
+
+      document.getElementById('btn-gdrive-save-id').addEventListener('click', () => {
+        const val = (clientIdInput.value || '').trim();
+        gdriveState.clientId = val;
+        localStorage.setItem('lc3d_gdrive_client_id', val);
+        updateGDriveUI();
+        if (val) {
+          document.getElementById('gdrive-config-panel').classList.add('hidden');
+          connectGoogleDrive();
+        } else {
+          showToast('ล้างค่า Client ID แล้ว');
+        }
+      });
+
+      document.getElementById('btn-gdrive-connect').addEventListener('click', () => {
+        connectGoogleDrive();
+      });
+
+      document.getElementById('toggle-gdrive-auto').addEventListener('change', (e) => {
+        gdriveState.autoUploadOnDownload = e.target.checked;
+      });
+
+      const buildFullPlateParts = () => {
+        printableGeos.base.computeBoundingBox();
+        const baseBB = printableGeos.base.boundingBox;
+        const baseWidth = baseBB ? baseBB.max.x - baseBB.min.x : 55;
+        const offsetRightX = baseWidth + 8.0;
+
+        const lowerZ0 = printableGeos.rawKeycapLower.clone();
+        lowerZ0.computeBoundingBox();
+        const shiftZ = lowerZ0.boundingBox ? -lowerZ0.boundingBox.min.z : 0;
+        lowerZ0.translate(0, 0, shiftZ);
+
+        const topZ0 = printableGeos.rawKeycapTop.clone();
+        topZ0.translate(0, 0, shiftZ);
+
+        const parts = [
+          { name: 'Base_Housing', group: 'Base_Housing', geometry: printableGeos.base.clone(), colorIndex: 0, tx: 0, ty: 0, tz: 0 },
+          { name: 'Keycap_Lower_Skirt', group: 'Keycap_MultiColor', geometry: lowerZ0, colorIndex: state.color1KeycapBase ? 0 : 1, tx: offsetRightX, ty: 0, tz: 0 },
+          { name: 'Keycap_Top_Face', group: 'Keycap_MultiColor', geometry: topZ0, colorIndex: 1, tx: offsetRightX, ty: 0, tz: 0 }
+        ];
+        if (printableGeos.rawDetailAccent) {
+          const accZ0 = printableGeos.rawDetailAccent.clone();
+          accZ0.translate(0, 0, shiftZ);
+          parts.push({ name: 'Letter_Head_Accents', group: 'Keycap_MultiColor', geometry: accZ0, colorIndex: state.color1KeycapBase ? 0 : 1, tx: offsetRightX, ty: 0, tz: 0 });
+        }
+        if (printableGeos.rawTextAndDecorOnCap) {
+          const txtZ0 = printableGeos.rawTextAndDecorOnCap.clone();
+          txtZ0.translate(0, 0, shiftZ);
+          parts.push({ name: 'Custom_Name_And_Decor', group: 'Keycap_MultiColor', geometry: txtZ0, colorIndex: 0, tx: offsetRightX, ty: 0, tz: 0 });
+        }
+        return parts;
+      };
+
+      document.getElementById('btn-gdrive-upload-bundle').addEventListener('click', () => {
+        const doUpload = async () => {
+          if (!printableGeos.base || !printableGeos.rawKeycapTop) return;
+          const tag = safeTag();
+          const stamp = new Date().toISOString().slice(0, 10);
+
+          // 1. Upload Full Multi-Color .3MF Plate
+          const blob3mf = await generateMultiColor3MFBlob(buildFullPlateParts());
+          if (blob3mf) {
+            await uploadBlobToGoogleDrive(blob3mf, `Full_Plate_${tag}_${stamp}.3mf`, 'application/vnd.ms-package.3dmanufacturing-3dmodel+xml');
+          }
+
+          // 2. Capture & Upload 3D Preview Snapshot PNG
+          renderer.render(scene, camera);
+          renderer.domElement.toBlob(async (pngBlob) => {
+            if (pngBlob) {
+              await uploadBlobToGoogleDrive(pngBlob, `Preview_${tag}_${stamp}.png`, 'image/png');
+            }
+          }, 'image/png');
+        };
+
+        if (!gdriveState.accessToken) {
+          connectGoogleDrive(doUpload);
+        } else {
+          doUpload();
+        }
+      });
+
+      // 1. Multi-Color .3MF Exports (Bambu Studio Ready)
+      document.getElementById('export-3mf-keycap-ams').addEventListener('click', () => {
+        if (!printableGeos.rawKeycapTop || !printableGeos.rawKeycapLower) {
+          showToast('ยังไม่มีข้อมูลฝาปุ่มสำหรับส่งออก');
+          return;
+        }
+        const lowerZ0 = printableGeos.rawKeycapLower.clone();
+        lowerZ0.computeBoundingBox();
+        const shiftZ = lowerZ0.boundingBox ? -lowerZ0.boundingBox.min.z : 0;
+        lowerZ0.translate(0, 0, shiftZ);
+
+        const topZ0 = printableGeos.rawKeycapTop.clone();
+        topZ0.translate(0, 0, shiftZ);
+
+        const parts = [
+          {
+            name: 'Keycap_Lower_Skirt',
+            group: 'Keycap_MultiColor',
+            geometry: lowerZ0,
+            colorIndex: state.color1KeycapBase ? 0 : 1
+          },
+          {
+            name: 'Keycap_Top_Face',
+            group: 'Keycap_MultiColor',
+            geometry: topZ0,
+            colorIndex: 1
+          }
+        ];
+
+        if (printableGeos.rawDetailAccent) {
+          const accZ0 = printableGeos.rawDetailAccent.clone();
+          accZ0.translate(0, 0, shiftZ);
+          parts.push({
+            name: 'Letter_Head_Accents',
+            group: 'Keycap_MultiColor',
+            geometry: accZ0,
+            colorIndex: state.color1KeycapBase ? 0 : 1
+          });
+        }
+
+        if (printableGeos.rawTextAndDecorOnCap) {
+          const txtZ0 = printableGeos.rawTextAndDecorOnCap.clone();
+          txtZ0.translate(0, 0, shiftZ);
+          parts.push({
+            name: 'Custom_Name_And_Decor',
+            group: 'Keycap_MultiColor',
+            geometry: txtZ0,
+            colorIndex: 0
+          });
+        }
+
+        downloadMultiColor3MF(parts, `Keycap_MultiColor_${safeTag()}.3mf`);
+      });
+
+      document.getElementById('export-3mf-plate').addEventListener('click', () => {
+        if (!printableGeos.base || !printableGeos.rawKeycapTop || !printableGeos.rawKeycapLower) {
+          showToast('ยังไม่มีข้อมูลโมเดลสำหรับส่งออก');
+          return;
+        }
+        downloadMultiColor3MF(buildFullPlateParts(), `Full_Plate_MultiColor_${safeTag()}.3mf`);
+      });
+
+      // 2. Separate Parts for No-AMS (Glue-Together) & Standard STLs
+      document.getElementById('export-base').addEventListener('click', () => {
+        downloadSTL(printableGeos.base, `1_Base_Housing_${safeTag()}.stl`);
+      });
+      document.getElementById('export-keycap-only').addEventListener('click', () => {
+        downloadSTL(printableGeos.keycapOnly, `2_Keycap_Face_${safeTag()}.stl`);
+      });
+      document.getElementById('export-keycap-accents').addEventListener('click', () => {
+        downloadSTL(printableGeos.keycapLowerAndAccents, `3_Cap_Rim_And_Heads_${safeTag()}.stl`);
+      });
+      document.getElementById('export-text-only').addEventListener('click', () => {
+        downloadSTL(printableGeos.textOnly, `4_Name_And_Decor_Glue_${safeTag()}.stl`);
+      });
+      document.getElementById('export-keycap-merged').addEventListener('click', () => {
+        downloadSTL(printableGeos.keycapPlusText, `Keycap_Plus_Text_${safeTag()}.stl`);
+      });
+      document.getElementById('export-full').addEventListener('click', () => {
+        downloadSTL(printableGeos.fullAssembly, `Full_Assembly_${safeTag()}.stl`);
+      });
+
+      // 3D Printing Guide Modal
+      const guideModal = document.getElementById('guide-modal');
+      const openGuide = () => {
+        guideModal.classList.remove('hidden');
+        guideModal.classList.add('flex');
+      };
+      const closeGuide = () => {
+        guideModal.classList.add('hidden');
+        guideModal.classList.remove('flex');
+      };
+      document.getElementById('btn-guide-modal').addEventListener('click', openGuide);
+      document.getElementById('btn-close-guide').addEventListener('click', closeGuide);
+      document.getElementById('btn-close-guide-bottom').addEventListener('click', closeGuide);
+      guideModal.addEventListener('click', (e) => {
+        if (e.target === guideModal) closeGuide();
+      });
+    }
+
+    // Responsive Resize Handler
     function handleResize() {
-      if (!container || !renderer || !camera) return;
-      const w = container.clientWidth || window.innerWidth;
-      const h = container.clientHeight || Math.round(window.innerHeight * 0.54);
-      camera.aspect = w / Math.max(h, 1);
+      const w = container.clientWidth || 1;
+      const h = container.clientHeight || 1;
+      camera.aspect = w / h;
       camera.updateProjectionMatrix();
-      renderer.setSize(w, h, false);
+      renderer.setSize(w, h);
     }
     window.addEventListener('resize', handleResize);
-// ... existing code ... -->
+
+    // Main Render Loop
+    function animate() {
+      requestAnimationFrame(animate);
+
+      // Smooth spring animation for keycap press
+      if (Math.abs(state.pressDepth - state.targetPressDepth) > 0.01) {
+        state.pressDepth += (state.targetPressDepth - state.pressDepth) * 0.35;
+        applyViewModePositions();
+      } else if (state.pressDepth !== state.targetPressDepth) {
+        state.pressDepth = state.targetPressDepth;
+        applyViewModePositions();
+      }
+
+      controls.update();
+      renderer.render(scene, camera);
+    }
+
+    // Initialize everything on window load
+    window.onload = function () {
+      handleResize();
+      renderLetterGrid();
+      renderColorSwatches();
+      renderRingSwatches();
+      updateRingMaterial(state.ringColor);
+      renderDecorCatalog();
+      renderActiveDecorList();
+      syncTransformUI();
+      bindEvents();
+      loadFontPreset(state.fontPreset, true);
+      animate();
+    };
+  </script>
+</body>
+</html>
