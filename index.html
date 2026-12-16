@@ -1,0 +1,1260 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3D Letter Clicker Studio — ออกแบบตัวอักษรปุ่มกด ไทย/อังกฤษ &amp; ส่งออก STL</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Google Fonts: Prompt, Nunito & Mali -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Mali:wght@600;700&family=Nunito:wght@800;900&family=Prompt:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <!-- Three.js (r128) + Addons + ClipperLib + opentype.js + JSZip (for Multi-Color .3MF Export) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/exporters/STLExporter.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/utils/BufferGeometryUtils.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/clipper-lib@6.4.2/clipper.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/opentype.js@1.3.4/dist/opentype.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <!-- Google Identity Services (GIS) for Direct Google Drive Upload -->
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+
+  <style>
+    body {
+      font-family: 'Prompt', sans-serif;
+      background-color: #0f172a;
+      color: #f8fafc;
+      overflow-x: hidden;
+    }
+
+    .font-nunito { font-family: 'Nunito', sans-serif; }
+    .font-mali { font-family: 'Mali', cursive, sans-serif; }
+
+    /* Custom subtle scrollbars */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.4); }
+    ::-webkit-scrollbar-thumb { background: rgba(100, 116, 139, 0.45); border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.7); }
+
+    /* Custom Range Sliders */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      background: #334155;
+      height: 6px;
+      border-radius: 9999px;
+      outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #ec4899;
+      cursor: pointer;
+      border: 2px solid #ffffff;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+      transition: transform 0.1s ease;
+    }
+    input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.12); }
+
+    .canvas-bg {
+      background: radial-gradient(circle at 50% 42%, #f8fafc 0%, #cbd5e1 100%);
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col lg:h-screen lg:overflow-hidden select-none">
+
+  <!-- Top Studio Header -->
+  <header class="bg-slate-900/95 border-b border-slate-800 px-4 py-2.5 flex items-center justify-between gap-3 z-20 shrink-0">
+    <div class="flex items-center gap-3">
+      <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-pink-500 via-rose-500 to-amber-400 flex items-center justify-center shadow-lg shadow-pink-500/20 font-black text-white text-lg">
+        M
+      </div>
+      <div>
+        <div class="flex items-center gap-2">
+          <h1 class="font-bold text-sm sm:text-lg tracking-tight text-white">Letter Clicker 3D Studio</h1>
+          <span class="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-pink-500/15 text-pink-300 border border-pink-500/30">
+            ไทย ก-ฮ / EN A-Z · MX Switch
+          </span>
+        </div>
+        <p class="text-xs text-slate-400 hidden sm:block">ออกแบบพวงกุญแจตัวอักษรปุ่มกดทูโทน &amp; ส่งออกไฟล์ STL พร้อมพิมพ์ 3D</p>
+      </div>
+    </div>
+
+    <!-- Top Quick Actions -->
+    <div class="flex items-center gap-2">
+      <button id="btn-guide-modal" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition cursor-pointer">
+        <span>📖 คู่มือพิมพ์ 3D</span>
+      </button>
+      <button id="btn-click-test" class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-gradient-to-r from-pink-500 to-rose-600 hover:from-pink-400 hover:to-rose-500 active:scale-95 text-white shadow-lg shadow-pink-600/30 transition cursor-pointer">
+        <span class="w-2 h-2 rounded-full bg-white animate-ping"></span>
+        <span>ลองกด (Click!)</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Split Workspace -->
+  <main class="flex-1 flex flex-col-reverse lg:flex-row overflow-hidden">
+
+    <!-- LEFT PANEL: Customization Controls -->
+    <aside class="w-full lg:w-[420px] xl:w-[450px] bg-slate-900 border-t lg:border-t-0 lg:border-r border-slate-800 flex flex-col shrink-0 lg:h-full z-10">
+
+      <!-- Navigation Tabs -->
+      <nav class="grid grid-cols-5 gap-1 p-2 bg-slate-950/60 border-b border-slate-800 shrink-0">
+        <button data-tab="shape" class="tab-btn active flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-xl text-[11px] font-medium bg-pink-500 text-white shadow transition cursor-pointer">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
+          <span>ตัวอักษร</span>
+        </button>
+        <button data-tab="colors" class="tab-btn flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-xl text-[11px] font-medium text-slate-400 hover:text-white hover:bg-slate-800/70 transition cursor-pointer">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 21a4 4 0 01-4-4V5a2 2 0 012-2h4a2 2 0 012 2v12a4 4 0 01-4 4zm0 0h12a2 2 0 002-2v-4a2 2 0 00-2-2h-2.343M11 7.343l1.657-1.657a2 2 0 012.828 0l2.829 2.829a2 2 0 010 2.828l-8.486 8.485M7 17h.01"/></svg>
+          <span>สี &amp; ห่วง</span>
+        </button>
+        <button data-tab="transform" class="tab-btn flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-xl text-[11px] font-medium text-slate-400 hover:text-white hover:bg-slate-800/70 transition cursor-pointer">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"/></svg>
+          <span>จัดวางชื่อ</span>
+        </button>
+        <button data-tab="decor" class="tab-btn flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-xl text-[11px] font-medium text-slate-400 hover:text-white hover:bg-slate-800/70 transition cursor-pointer">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z"/></svg>
+          <span>ของตกแต่ง</span>
+        </button>
+        <button data-tab="export" class="tab-btn flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-xl text-[11px] font-medium text-slate-400 hover:text-white hover:bg-slate-800/70 transition cursor-pointer">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
+          <span>ส่งออกไฟล์</span>
+        </button>
+      </nav>
+
+      <!-- Tab Content Container -->
+      <div class="flex-1 overflow-y-auto p-4 space-y-4">
+
+        <!-- TAB 1: SHAPE & DUAL-LANGUAGE TEXT -->
+        <div id="tab-shape" class="tab-panel space-y-4">
+
+          <!-- Step 1: Custom Name Input + Auto-Pick Toggle -->
+          <div class="bg-slate-800/70 border border-slate-700/80 rounded-2xl p-3.5 space-y-3">
+            <div class="flex items-center justify-between">
+              <label for="input-custom-text" class="text-xs font-semibold uppercase tracking-wider text-slate-200">
+                1. ใส่ข้อความ / ชื่อบนปุ่ม (สูงสุด 8 ตัวอักษร)
+              </label>
+              <span id="char-counter" class="text-[11px] font-mono text-slate-400">4/8</span>
+            </div>
+
+            <div class="relative">
+              <input
+                id="input-custom-text"
+                type="text"
+                maxlength="8"
+                value="Mint"
+                placeholder="พิมพ์ชื่อไทยหรืออังกฤษ เช่น Mint, มะลิ, ARIN..."
+                class="w-full bg-slate-950 border border-slate-700 focus:border-pink-500 rounded-xl px-3.5 py-2.5 text-sm font-medium text-white placeholder-slate-500 outline-none transition"
+              />
+              <button id="btn-clear-text" title="ล้างข้อความ" class="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-white px-2 py-1 rounded-lg bg-slate-800 cursor-pointer">
+                ล้าง
+              </button>
+            </div>
+
+            <!-- Auto-pick first letter toggle -->
+            <div class="flex items-center justify-between bg-slate-900/80 px-3 py-2 rounded-xl border border-slate-700/60">
+              <div>
+                <div class="text-xs font-medium text-slate-200">ใช้ตัวอักษรแรกของชื่อเป็นตัวหลักอัตโนมัติ</div>
+                <div class="text-[10px] text-slate-400">เช่น พิมพ์ "มะลิ" จะเลือก "ม" ให้อัตโนมัติ (ข้ามสระหน้า เ/แ/โ/ใ/ไ)</div>
+              </div>
+              <label class="inline-flex items-center cursor-pointer shrink-0 ml-2">
+                <input id="toggle-auto-letter" type="checkbox" checked class="sr-only peer" />
+                <div class="w-10 h-5 bg-slate-700 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all relative peer-checked:bg-pink-500"></div>
+              </label>
+            </div>
+
+            <!-- Quick Bilingual Sample Presets -->
+            <div class="space-y-1.5 pt-0.5">
+              <span class="text-[11px] text-slate-400 block">ตัวอย่างยอดนิยม (คลิกเพื่อลอง):</span>
+              <div class="flex flex-wrap gap-1.5">
+                <button data-preset='{"letter":"M","text":"Mint","cap":"#f472b6","base":"#050507","auto":true}' class="preset-chip px-2.5 py-1 rounded-lg text-xs bg-slate-900 hover:bg-slate-700 border border-slate-700 text-pink-300 transition cursor-pointer">M · Mint</button>
+                <button data-preset='{"letter":"ม","text":"มะลิ","cap":"#f472b6","base":"#050507","auto":true}' class="preset-chip px-2.5 py-1 rounded-lg text-xs bg-slate-900 hover:bg-slate-700 border border-slate-700 text-pink-300 transition cursor-pointer">ม · มะลิ</button>
+                <button data-preset='{"letter":"ก","text":"กานต์","cap":"#facc15","base":"#050507","auto":true}' class="preset-chip px-2.5 py-1 rounded-lg text-xs bg-slate-900 hover:bg-slate-700 border border-slate-700 text-yellow-300 transition cursor-pointer">ก · กานต์</button>
+                <button data-preset='{"letter":"L","text":"LISA","cap":"#38bdf8","base":"#050507","auto":true}' class="preset-chip px-2.5 py-1 rounded-lg text-xs bg-slate-900 hover:bg-slate-700 border border-slate-700 text-sky-300 transition cursor-pointer">L · LISA</button>
+                <button data-preset='{"letter":"A","text":"ARIN","cap":"#ec4899","base":"#050507","auto":true}' class="preset-chip px-2.5 py-1 rounded-lg text-xs bg-slate-900 hover:bg-slate-700 border border-slate-700 text-rose-300 transition cursor-pointer">A · ARIN</button>
+                <button data-preset='{"letter":"S","text":"sandy","cap":"#fb7185","base":"#050507","auto":true}' class="preset-chip px-2.5 py-1 rounded-lg text-xs bg-slate-900 hover:bg-slate-700 border border-slate-700 text-rose-200 transition cursor-pointer">S · sandy</button>
+                <button data-preset='{"letter":"น","text":"น้ำหวาน","cap":"#34d399","base":"#050507","auto":true}' class="preset-chip px-2.5 py-1 rounded-lg text-xs bg-slate-900 hover:bg-slate-700 border border-slate-700 text-emerald-300 transition cursor-pointer">น · น้ำหวาน</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Step 2: Big Main Letter Selector (EN A-Z / TH ก-ฮ) -->
+          <div class="bg-slate-800/70 border border-slate-700/80 rounded-2xl p-3.5 space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <label class="text-xs font-semibold uppercase tracking-wider text-slate-200">2. ตัวอักษรหลัก (ฐานพวงกุญแจ)</label>
+              <div class="flex items-center gap-1.5">
+                <div class="bg-slate-950 p-0.5 rounded-lg border border-slate-700 flex text-[11px]">
+                  <button id="lang-btn-en" class="px-2.5 py-1 rounded-md font-bold bg-pink-500 text-white transition cursor-pointer">EN (A-Z)</button>
+                  <button id="lang-btn-th" class="px-2.5 py-1 rounded-md font-bold text-slate-400 hover:text-white transition cursor-pointer">ไทย (ก-ฮ)</button>
+                </div>
+                <span id="badge-selected-letter" class="w-8 h-7 flex items-center justify-center rounded-lg bg-pink-500/20 border border-pink-500/40 text-pink-300 font-bold text-sm">M</span>
+              </div>
+            </div>
+
+            <!-- Letter Grid -->
+            <div id="letter-grid" class="grid grid-cols-7 sm:grid-cols-8 lg:grid-cols-7 gap-1.5 max-h-48 overflow-y-auto pr-1">
+              <!-- Populated dynamically by JS -->
+            </div>
+          </div>
+
+          <!-- Step 3: Font Style Selector (4 Styles) -->
+          <div class="bg-slate-800/70 border border-slate-700/80 rounded-2xl p-3.5 space-y-2.5">
+            <div class="flex items-center justify-between">
+              <label class="text-xs font-semibold uppercase tracking-wider text-slate-200">3. เลือกรูปแบบฟอนต์ (มีหัวชัด ไทย-อังกฤษ)</label>
+              <span id="font-loading-badge" class="hidden text-[10px] text-pink-300 animate-pulse">กำลังโหลดฟอนต์...</span>
+            </div>
+            <div id="font-selector-grid" class="grid grid-cols-2 gap-2">
+              <button data-font="mali" class="font-preset-btn p-2.5 rounded-xl text-left border border-pink-500 bg-pink-500/20 text-white transition cursor-pointer">
+                <div class="text-xs font-bold">1. น่ารักกลมมน</div>
+                <div class="text-[10px] text-pink-200">Mali + Nunito (มีหัวกลม)</div>
+              </button>
+              <button data-font="sarabun" class="font-preset-btn p-2.5 rounded-xl text-left border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-300 transition cursor-pointer">
+                <div class="text-xs font-bold">2. มาตรฐานมีหัวชัด</div>
+                <div class="text-[10px] text-slate-400">Sarabun ExtraBold</div>
+              </button>
+              <button data-font="comic" class="font-preset-btn p-2.5 rounded-xl text-left border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-300 transition cursor-pointer">
+                <div class="text-xs font-bold">3. การ์ตูนตลกขี้เล่น</div>
+                <div class="text-[10px] text-slate-400">Titan One + Chonburi</div>
+              </button>
+              <button data-font="pridi" class="font-preset-btn p-2.5 rounded-xl text-left border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-300 transition cursor-pointer">
+                <div class="text-xs font-bold">4. คลาสสิกหัวชัด</div>
+                <div class="text-[10px] text-slate-400">Pridi Bold (มีหัวกลมคมชัด)</div>
+              </button>
+            </div>
+          </div>
+
+          <!-- Step 4: Letter Size & Center Switch Control -->
+          <div class="bg-slate-800/70 border border-slate-700/80 rounded-2xl p-3.5 space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <label class="text-xs font-semibold uppercase tracking-wider text-slate-200">4. ขนาดตัวอักษร &amp; ตำแหน่งสวิตช์</label>
+              <span id="val-overall-scale" class="font-mono text-xs text-emerald-300 font-bold">100%</span>
+            </div>
+
+            <!-- Live Switch Centering Status -->
+            <div id="switch-center-status" class="text-[11px] px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 font-medium">
+              ✅ สวิตช์อยู่กึ่งกลางตัวอักษร (0.0, 0.0 มม.)
+            </div>
+
+            <!-- Fill Gaps Toggle for Solid Switch Coverage -->
+            <div class="flex items-center justify-between bg-slate-900/80 px-3 py-2 rounded-xl border border-slate-700/60">
+              <div>
+                <div class="text-xs font-medium text-slate-200">ปิดช่องเว้าตัวอักษรเพื่อรองรับสวิตช์</div>
+                <div class="text-[10px] text-slate-400">เชื่อมช่องว่างฐานให้ทึบคลุมสวิตช์มิดชิดไม่ยื่นออกนอกตัวอักษร</div>
+              </div>
+              <label class="inline-flex items-center cursor-pointer shrink-0 ml-2">
+                <input id="toggle-fill-gaps" type="checkbox" checked class="sr-only peer" />
+                <div class="w-10 h-5 bg-slate-700 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all relative peer-checked:bg-pink-500"></div>
+              </label>
+            </div>
+
+            <!-- Hollow Shell Toggle (Filament Saver) -->
+            <div class="flex items-center justify-between bg-slate-900/80 px-3 py-2 rounded-xl border border-emerald-500/30">
+              <div>
+                <div class="text-xs font-medium text-emerald-200">โหมดประหยัดเส้น Filament (คว้านกลวงมีขอบ)</div>
+                <div class="text-[10px] text-slate-400">ทำเฉพาะขอบผนัง + โครงยึดสวิตช์ MX ไม่ตันทั้งก้อน · <span id="filament-estimate-badge" class="text-emerald-300 font-semibold">~-- กรัม</span></div>
+              </div>
+              <label class="inline-flex items-center cursor-pointer shrink-0 ml-2">
+                <input id="toggle-hollow-shell" type="checkbox" checked class="sr-only peer" />
+                <div class="w-10 h-5 bg-slate-700 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all relative peer-checked:bg-emerald-500"></div>
+              </label>
+            </div>
+
+            <!-- Overall Letter Size Slider (85% - 160%) -->
+            <div class="space-y-1.5">
+              <div class="flex justify-between text-[11px] text-slate-400">
+                <span>ปรับขนาดตัวอักษรเพื่อให้สวิตช์อยู่กึ่งกลาง</span>
+                <span>85% – 160%</span>
+              </div>
+              <input id="slider-overall-scale" type="range" min="85" max="160" step="5" value="100" class="w-full" />
+            </div>
+
+            <!-- Switch Placement Mode & Auto-Fit Button -->
+            <div class="grid grid-cols-2 gap-2">
+              <button data-switch-mode="smart-center" class="switch-mode-btn py-2 px-2.5 rounded-xl text-[11px] font-semibold border border-pink-500 bg-pink-500/20 text-pink-200 transition cursor-pointer">
+                🎯 เน้นกึ่งกลาง (พอดีเนื้อ)
+              </button>
+              <button data-switch-mode="force-center" class="switch-mode-btn py-2 px-2.5 rounded-xl text-[11px] font-semibold border border-slate-700 bg-slate-900 text-slate-300 hover:text-white transition cursor-pointer">
+                ⊕ ล็อกกลางเป๊ะ (0, 0)
+              </button>
+            </div>
+
+            <button id="btn-autofit-center" class="w-full py-2 px-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-200 text-xs font-semibold transition cursor-pointer">
+              ✨ ปรับขนาดตัวอักษรอัตโนมัติให้สวิตช์อยู่กลาง
+            </button>
+          </div>
+
+        </div>
+
+        <!-- TAB 2: TWO-TONE COLORS & KEYCHAIN RING -->
+        <div id="tab-colors" class="tab-panel hidden space-y-4">
+
+          <!-- Two-Tone Color Explanation Banner -->
+          <div class="bg-pink-500/10 border border-pink-500/30 rounded-2xl p-3 text-xs text-pink-200 leading-relaxed">
+            <strong>ระบบแยกโซนสีทูโทน (MheePrint Style):</strong> สีฐานด้านนอก กรอบขอบนูน และตัวอักษรชื่อจะใช้ <strong>สีที่ 1</strong> ร่วมกัน เพื่อตัดกับสีหน้าตัวอักษรหลัก <strong>สีที่ 2</strong> อย่างคมชัด
+          </div>
+
+          <!-- Color Zone 1: Base + Outer Rim + Name Text -->
+          <div class="bg-slate-800/70 border border-slate-700/80 rounded-2xl p-4 space-y-3">
+            <div class="flex items-center justify-between">
+              <div>
+                <span class="text-xs font-bold text-white block">สีที่ 1: สีฐาน ขอบนูน และชื่อ (Base &amp; Text)</span>
+                <span class="text-[11px] text-slate-400">กำหนดสีกรอบฐานด้านนอก ขอบตัด และตัวอักษรชื่อบนปุ่ม</span>
+              </div>
+              <input id="color-base" type="color" value="#050507" class="w-9 h-8 rounded-lg cursor-pointer bg-transparent border-0" />
+            </div>
+            <div id="swatches-base" class="grid grid-cols-5 gap-2 pt-1">
+              <!-- Bambu PLA Swatches populated by JS -->
+            </div>
+          </div>
+
+          <!-- Color Zone 2: Keycap Top Face -->
+          <div class="bg-slate-800/70 border border-slate-700/80 rounded-2xl p-4 space-y-3">
+            <div class="flex items-center justify-between">
+              <div>
+                <span class="text-xs font-bold text-white block">สีที่ 2: สีหน้าตัวอักษรหลัก (Keycap Face)</span>
+                <span class="text-[11px] text-slate-400">สีแป้นตัวอักษรใหญ่ด้านในที่กดยุบตัวได้</span>
+              </div>
+              <input id="color-keycap" type="color" value="#f472b6" class="w-9 h-8 rounded-lg cursor-pointer bg-transparent border-0" />
+            </div>
+            <div id="swatches-keycap" class="grid grid-cols-5 gap-2 pt-1">
+              <!-- Bambu PLA Swatches populated by JS -->
+            </div>
+
+            <!-- Toggle: Color 1 for Keycap Lower Rim & Recessed Gaps -->
+            <div class="flex items-center justify-between bg-slate-900/80 px-3 py-2.5 rounded-xl border border-slate-700/70 mt-2">
+              <div class="pr-2">
+                <div class="text-xs font-medium text-slate-200">ขอบด้านล่างแป้นกด &amp; ช่องว่างใช้สีเดียวกับฐาน</div>
+                <div class="text-[10px] text-slate-400">เปิดเพื่อตัดขอบล่างของแป้นกดและร่องช่องว่างเป็นสีที่ 1</div>
+              </div>
+              <label class="inline-flex items-center cursor-pointer shrink-0">
+                <input id="toggle-keycap-base-color1" type="checkbox" checked class="sr-only peer" />
+                <div class="w-10 h-5 bg-slate-700 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all relative peer-checked:bg-pink-500"></div>
+              </label>
+            </div>
+          </div>
+
+          <!-- Keychain Loop & Clasp Preview -->
+          <div class="bg-slate-800/70 border border-slate-700/80 rounded-2xl p-4 space-y-3">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-semibold uppercase tracking-wider text-slate-200">ห่วงพวงกุญแจด้านบน (Eyelet &amp; Ring)</span>
+              <label class="inline-flex items-center cursor-pointer">
+                <input id="toggle-loop" type="checkbox" checked class="sr-only peer" />
+                <div class="w-10 h-5 bg-slate-700 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all relative peer-checked:bg-pink-500"></div>
+              </label>
+            </div>
+
+            <div id="loop-controls" class="space-y-3">
+              <div class="grid grid-cols-3 gap-2">
+                <button data-loop-pos="left" class="loop-pos-btn py-2 px-2 rounded-xl text-xs font-medium bg-slate-900 border border-slate-700 text-slate-300 hover:text-white transition cursor-pointer">ซ้ายบน</button>
+                <button data-loop-pos="center" class="loop-pos-btn py-2 px-2 rounded-xl text-xs font-medium bg-pink-500/20 border border-pink-500 text-pink-200 transition cursor-pointer">กลางบน</button>
+                <button data-loop-pos="right" class="loop-pos-btn py-2 px-2 rounded-xl text-xs font-medium bg-slate-900 border border-slate-700 text-slate-300 hover:text-white transition cursor-pointer">ขวาบน</button>
+              </div>
+
+              <!-- Fine-tune Loop Size & X/Y Position -->
+              <div class="bg-slate-900/70 p-3 rounded-xl border border-slate-700/60 space-y-2.5">
+                <div class="flex items-center justify-between">
+                  <span class="text-[11px] font-semibold text-slate-200">ปรับขนาดและตำแหน่งห่วงละเอียด</span>
+                  <button id="btn-reset-loop" class="text-[10px] px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-pink-300 border border-slate-700 transition cursor-pointer">รีเซ็ตห่วง</button>
+                </div>
+
+                <!-- Loop Size -->
+                <div class="space-y-1">
+                  <div class="flex justify-between text-[11px]">
+                    <span class="text-slate-400">ขนาดห่วง (Loop Size)</span>
+                    <span id="val-loop-size" class="font-mono text-pink-300 font-semibold">100%</span>
+                  </div>
+                  <input id="slider-loop-size" type="range" min="70" max="140" step="5" value="100" class="w-full" />
+                </div>
+
+                <!-- Loop X Offset -->
+                <div class="space-y-1">
+                  <div class="flex justify-between text-[11px]">
+                    <span class="text-slate-400">เลื่อนซ้าย - ขวา (แกน X)</span>
+                    <span id="val-loop-x" class="font-mono text-pink-300 font-semibold">0.0 มม.</span>
+                  </div>
+                  <input id="slider-loop-x" type="range" min="-22" max="22" step="0.5" value="0" class="w-full" />
+                </div>
+
+                <!-- Loop Y Offset -->
+                <div class="space-y-1">
+                  <div class="flex justify-between text-[11px]">
+                    <span class="text-slate-400">เลื่อนขึ้น - ลง (แกน Y)</span>
+                    <span id="val-loop-y" class="font-mono text-pink-300 font-semibold">0.0 มม.</span>
+                  </div>
+                  <input id="slider-loop-y" type="range" min="-12" max="10" step="0.5" value="0" class="w-full" />
+                </div>
+              </div>
+
+              <label class="flex items-center justify-between bg-slate-900/70 px-3 py-2 rounded-xl border border-slate-700/60 cursor-pointer">
+                <span class="text-xs text-slate-300">แสดงห่วงพวงกุญแจจำลอง (เฉพาะในพรีวิว 3D)</span>
+                <input id="toggle-metal-ring" type="checkbox" checked class="accent-pink-500 w-4 h-4 rounded" />
+              </label>
+
+              <!-- Ring Hardware Style & Color Selector -->
+              <div id="ring-style-controls" class="bg-slate-900/70 p-3 rounded-xl border border-slate-700/60 space-y-2.5">
+                <div class="flex items-center justify-between">
+                  <span class="text-[11px] font-semibold text-slate-200">รูปแบบห่วง &amp; สีห่วง (พรีวิว 3D)</span>
+                  <input id="color-ring" type="color" value="#dbe2ea" title="เลือกสีห่วงเอง" class="w-7 h-6 rounded-md cursor-pointer bg-transparent border-0" />
+                </div>
+
+                <!-- 3 Hardware Styles -->
+                <div class="grid grid-cols-3 gap-1.5">
+                  <button data-ring-style="o-spring" class="ring-style-btn py-2 px-1.5 rounded-xl text-[11px] font-semibold bg-pink-500/20 border border-pink-500 text-pink-200 transition cursor-pointer">
+                    ⭕ O-สปริง
+                  </button>
+                  <button data-ring-style="u-spin" class="ring-style-btn py-2 px-1.5 rounded-xl text-[11px] font-semibold bg-slate-950 border border-slate-700 text-slate-300 hover:text-white transition cursor-pointer">
+                    🔗 U-Spin + O
+                  </button>
+                  <button data-ring-style="classic" class="ring-style-btn py-2 px-1.5 rounded-xl text-[11px] font-semibold bg-slate-950 border border-slate-700 text-slate-300 hover:text-white transition cursor-pointer">
+                    ⚪ ห่วงแบน
+                  </button>
+                </div>
+
+                <!-- Ring Color Swatches -->
+                <div id="swatches-ring" class="grid grid-cols-7 gap-1.5 pt-0.5">
+                  <!-- Populated by JS -->
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 3: SMART AUTO-LAYOUT & FINE-TUNING -->
+        <div id="tab-transform" class="tab-panel hidden space-y-4">
+          <div class="bg-slate-800/70 border border-slate-700/80 rounded-2xl p-4 space-y-4">
+            <div class="flex items-center justify-between">
+              <div>
+                <span class="text-xs font-semibold uppercase tracking-wider text-slate-200 block">จัดวางตำแหน่งชื่อบนตัวอักษร</span>
+                <span class="text-[11px] text-slate-400">ระบบจัดวางให้อัตโนมัติตามรูปทรงตัวอักษร หรือปรับละเอียดได้เอง</span>
+              </div>
+              <button id="btn-auto-layout" class="px-2.5 py-1.5 rounded-xl bg-pink-500/20 hover:bg-pink-500/30 border border-pink-500/50 text-pink-200 text-xs font-semibold transition cursor-pointer shrink-0">
+                ✨ จัดวางอัตโนมัติ
+              </button>
+            </div>
+
+            <!-- Text Size -->
+            <div class="space-y-1.5">
+              <div class="flex justify-between text-xs">
+                <span class="text-slate-300">ขนาดตัวอักษรชื่อ (Font Size)</span>
+                <span id="val-text-size" class="font-mono text-pink-300 font-semibold">6.8 มม.</span>
+              </div>
+              <input id="slider-text-size" type="range" min="3.2" max="11.5" step="0.2" value="6.8" class="w-full" />
+            </div>
+
+            <!-- Rotation Angle -->
+            <div class="space-y-1.5">
+              <div class="flex justify-between text-xs">
+                <span class="text-slate-300">องศาการหมุน (Rotation)</span>
+                <span id="val-text-rot" class="font-mono text-pink-300 font-semibold">90°</span>
+              </div>
+              <input id="slider-text-rot" type="range" min="-180" max="180" step="1" value="90" class="w-full" />
+              <div class="grid grid-cols-4 gap-1.5 pt-1">
+                <button data-rot="0" class="rot-quick py-1 rounded-lg bg-slate-900 hover:bg-slate-700 text-[11px] text-slate-300 border border-slate-700 cursor-pointer">แนวนอน 0°</button>
+                <button data-rot="25" class="rot-quick py-1 rounded-lg bg-slate-900 hover:bg-slate-700 text-[11px] text-slate-300 border border-slate-700 cursor-pointer">เฉียง 25°</button>
+                <button data-rot="90" class="rot-quick py-1 rounded-lg bg-slate-900 hover:bg-slate-700 text-[11px] text-slate-300 border border-slate-700 cursor-pointer">แนวตั้ง 90°</button>
+                <button data-rot="-90" class="rot-quick py-1 rounded-lg bg-slate-900 hover:bg-slate-700 text-[11px] text-slate-300 border border-slate-700 cursor-pointer">ตั้ง -90°</button>
+              </div>
+            </div>
+
+            <!-- X Offset -->
+            <div class="space-y-1.5">
+              <div class="flex justify-between text-xs">
+                <span class="text-slate-300">เลื่อนซ้าย - ขวา (แกน X)</span>
+                <span id="val-text-x" class="font-mono text-pink-300 font-semibold">+14.0 มม.</span>
+              </div>
+              <input id="slider-text-x" type="range" min="-22" max="22" step="0.5" value="14" class="w-full" />
+            </div>
+
+            <!-- Y Offset -->
+            <div class="space-y-1.5">
+              <div class="flex justify-between text-xs">
+                <span class="text-slate-300">เลื่อนขึ้น - ลง (แกน Y)</span>
+                <span id="val-text-y" class="font-mono text-pink-300 font-semibold">-4.0 มม.</span>
+              </div>
+              <input id="slider-text-y" type="range" min="-22" max="22" step="0.5" value="-4" class="w-full" />
+            </div>
+
+            <!-- Extrusion Height -->
+            <div class="space-y-1.5 pt-2 border-t border-slate-700/70">
+              <div class="flex justify-between text-xs">
+                <span class="text-slate-300">ความนูนของชื่อ (Text Extrude)</span>
+                <span id="val-text-height" class="font-mono text-pink-300 font-semibold">1.2 มม.</span>
+              </div>
+              <input id="slider-text-height" type="range" min="0.6" max="2.4" step="0.2" value="1.2" class="w-full" />
+            </div>
+          </div>
+
+          <!-- Overall Scale Tuning -->
+          <div class="bg-slate-800/70 border border-slate-700/80 rounded-2xl p-4 space-y-3">
+            <!-- Letter Chunkiness Tuning -->
+            <div class="space-y-1.5">
+              <div class="flex justify-between text-xs">
+                <span class="font-semibold text-slate-200">ความอ้วน/หนาของตัวอักษรหลัก (Chunkiness)</span>
+                <span id="val-chunkiness" class="font-mono text-pink-300 font-semibold">100%</span>
+              </div>
+              <input id="slider-chunkiness" type="range" min="75" max="130" step="5" value="100" class="w-full" />
+            </div>
+
+            <p class="text-[11px] text-slate-400">
+              ด้านใต้ฐานปิดทึบเรียบสนิท พร้อม <strong class="text-slate-200">แป้นล็อกสวิตช์ MX 14.1×14.1 มม.</strong> หนา 1.5 มม. ด้านในสำหรับกดล็อกสวิตช์ให้แน่น
+            </p>
+          </div>
+        </div>
+
+        <!-- TAB 4: SPECIAL DECORATIONS & CUTE SYMBOLS (STARS, HEARTS, MINI BEAR, ETC.) -->
+        <div id="tab-decor" class="tab-panel hidden space-y-4">
+          <div class="bg-slate-800/70 border border-slate-700/80 rounded-2xl p-4 space-y-3">
+            <div class="flex items-center justify-between">
+              <div>
+                <span class="text-xs font-semibold uppercase tracking-wider text-slate-200 block">✨ เพิ่มสัญลักษณ์ &amp; ของตกแต่งน่ารัก</span>
+                <span class="text-[11px] text-slate-400">แตะเพื่อเพิ่มลงบนปุ่มกดได้หลายชิ้นอิสระ พร้อมส่งออกไฟล์ STL</span>
+              </div>
+              <span id="decor-count-badge" class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-pink-500/20 text-pink-300 border border-pink-500/40">0 ชิ้น</span>
+            </div>
+
+            <!-- Cute Symbol Catalog Grid -->
+            <div id="decor-category-tabs" class="flex flex-wrap gap-1.5">
+              <!-- Populated dynamically by JS -->
+            </div>
+
+            <div id="decor-catalog-grid" class="grid grid-cols-4 gap-2 max-h-56 overflow-y-auto pr-1">
+              <!-- Populated dynamically by JS -->
+            </div>
+          </div>
+
+          <!-- Active Decorations List -->
+          <div class="bg-slate-800/70 border border-slate-700/80 rounded-2xl p-4 space-y-3">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-semibold uppercase tracking-wider text-slate-200">รายการที่เพิ่มบนปุ่มกด</span>
+              <button id="btn-clear-all-decor" class="hidden text-[11px] px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 transition cursor-pointer">
+                ลบทั้งหมด
+              </button>
+            </div>
+
+            <div id="decor-active-list" class="flex flex-wrap gap-1.5">
+              <p class="text-xs text-slate-500 italic">ยังไม่ได้เพิ่มของตกแต่ง · กดเลือกสัญลักษณ์ด้านบนได้เลย</p>
+            </div>
+          </div>
+
+          <!-- Selected Decoration Transform Editor -->
+          <div id="decor-editor-panel" class="hidden bg-slate-800/70 border border-pink-500/40 rounded-2xl p-4 space-y-3.5">
+            <div class="flex items-center justify-between border-b border-slate-700/70 pb-2.5">
+              <div class="flex items-center gap-2">
+                <span id="decor-editor-icon" class="text-base">⭐</span>
+                <span id="decor-editor-title" class="text-xs font-bold text-pink-200">ปรับแต่งของตกแต่ง</span>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <button id="btn-dup-decor" class="text-[11px] px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 text-slate-200 border border-slate-700 transition cursor-pointer">คัดลอก</button>
+                <button id="btn-del-decor" class="text-[11px] px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 text-rose-300 border border-rose-500/40 transition cursor-pointer">ลบชิ้นนี้</button>
+              </div>
+            </div>
+
+            <!-- Decor Size -->
+            <div class="space-y-1">
+              <div class="flex justify-between text-xs">
+                <span class="text-slate-300">ขนาดสัญลักษณ์ (Size)</span>
+                <span id="val-decor-size" class="font-mono text-pink-300 font-semibold">8.5 มม.</span>
+              </div>
+              <input id="slider-decor-size" type="range" min="4.0" max="20.0" step="0.5" value="8.5" class="w-full" />
+            </div>
+
+            <!-- Decor Rotation -->
+            <div class="space-y-1">
+              <div class="flex justify-between text-xs">
+                <span class="text-slate-300">องศาการหมุน (Rotation)</span>
+                <span id="val-decor-rot" class="font-mono text-pink-300 font-semibold">0°</span>
+              </div>
+              <input id="slider-decor-rot" type="range" min="-180" max="180" step="1" value="0" class="w-full" />
+            </div>
+
+            <!-- Decor X -->
+            <div class="space-y-1">
+              <div class="flex justify-between text-xs">
+                <span class="text-slate-300">เลื่อนซ้าย - ขวา (แกน X)</span>
+                <span id="val-decor-x" class="font-mono text-pink-300 font-semibold">-11.0 มม.</span>
+              </div>
+              <input id="slider-decor-x" type="range" min="-22" max="22" step="0.5" value="-11" class="w-full" />
+            </div>
+
+            <!-- Decor Y -->
+            <div class="space-y-1">
+              <div class="flex justify-between text-xs">
+                <span class="text-slate-300">เลื่อนขึ้น - ลง (แกน Y)</span>
+                <span id="val-decor-y" class="font-mono text-pink-300 font-semibold">+11.0 มม.</span>
+              </div>
+              <input id="slider-decor-y" type="range" min="-22" max="22" step="0.5" value="11" class="w-full" />
+            </div>
+
+            <!-- Decor Height -->
+            <div class="space-y-1">
+              <div class="flex justify-between text-xs">
+                <span class="text-slate-300">ความนูน (Extrude)</span>
+                <span id="val-decor-height" class="font-mono text-pink-300 font-semibold">1.2 มม.</span>
+              </div>
+              <input id="slider-decor-height" type="range" min="0.6" max="2.4" step="0.2" value="1.2" class="w-full" />
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 5: EXPORT 3MF & STL -->
+        <div id="tab-export" class="tab-panel hidden space-y-3.5">
+          <div class="bg-gradient-to-br from-slate-800 to-slate-900 border border-pink-500/30 rounded-2xl p-4 space-y-3">
+            <div class="flex items-center gap-2 text-pink-300 font-semibold text-sm">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/></svg>
+              <span>ดาวน์โหลดไฟล์ 3MF (มีสี) &amp; STL</span>
+            </div>
+            <p class="text-xs text-slate-300 leading-relaxed">
+              ทุกไฟล์ปรับสเกลเป็น <strong>มิลลิเมตร (mm)</strong> และวางฐานเรียบที่ <code class="bg-slate-950 px-1.5 py-0.5 rounded text-pink-300">Z = 0</code> เลือกโหลดได้ทั้งแบบ <strong>.3MF มีสีติดไปในไฟล์</strong> หรือ <strong>แยกชิ้นสำหรับเครื่องไม่มี AMS</strong>
+            </p>
+            <div id="export-filament-summary" class="text-[11px] px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-200 flex items-center justify-between">
+              <span>⚖️ ปริมาณเส้น PLA โดยประมาณ (ฐาน + ฝาปุ่ม):</span>
+              <strong id="export-filament-grams" class="font-mono text-emerald-300">-- กรัม</strong>
+            </div>
+
+            <!-- GOOGLE DRIVE DIRECT CLOUD SYNC CARD -->
+            <div class="bg-slate-950/90 border border-sky-500/40 rounded-2xl p-3 space-y-2.5">
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <span class="text-base">☁️</span>
+                  <div>
+                    <div class="text-xs font-bold text-sky-300">บันทึกลง Google Drive อัตโนมัติ</div>
+                    <div id="gdrive-status-text" class="text-[10px] text-slate-400">ยังไม่เชื่อมต่อ · กดปุ่มเพื่อเชื่อมต่อบัญชี Google</div>
+                  </div>
+                </div>
+                <button id="btn-gdrive-connect" class="px-2.5 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-bold transition cursor-pointer shrink-0">
+                  เชื่อมต่อ Drive
+                </button>
+              </div>
+
+              <!-- Client ID Setup Drawer (Collapsible) -->
+              <div class="flex items-center justify-between text-[10px] text-slate-400 pt-0.5 border-t border-slate-800">
+                <label class="inline-flex items-center gap-1.5 cursor-pointer text-slate-300">
+                  <input id="toggle-gdrive-auto" type="checkbox" checked class="accent-sky-500 w-3.5 h-3.5 rounded" />
+                  <span>ส่งขึ้น Drive ทันทีทุกครั้งที่กดปุ่มโหลดไฟล์</span>
+                </label>
+                <button id="btn-gdrive-config-toggle" class="text-sky-400 hover:text-sky-300 underline cursor-pointer">ตั้งค่า Client ID</button>
+              </div>
+
+              <div id="gdrive-config-panel" class="hidden space-y-2 pt-1.5 border-t border-slate-800">
+                <div class="text-[10px] text-slate-300 leading-relaxed">
+                  วาง <strong>Google OAuth Client ID</strong> (สร้างฟรีที่ <span class="text-sky-300">console.cloud.google.com</span> → เปิด Google Drive API → OAuth Web Client ID):
+                </div>
+                <div class="flex gap-1.5">
+                  <input id="input-gdrive-client-id" type="text" placeholder="1234567890-xxxx.apps.googleusercontent.com" class="flex-1 bg-slate-900 border border-slate-700 focus:border-sky-500 rounded-lg px-2.5 py-1.5 text-[11px] text-white outline-none" />
+                  <button id="btn-gdrive-save-id" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer">บันทึก</button>
+                </div>
+              </div>
+
+              <!-- Quick One-Click Upload All Project Files to Drive -->
+              <button id="btn-gdrive-upload-bundle" class="w-full py-2 px-3 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-sky-200 text-xs font-semibold flex items-center justify-center gap-2 transition cursor-pointer">
+                <span>📤 อัปโหลดครบชุด (3MF มีสี + ภาพตัวอย่าง PNG) ขึ้น Drive</span>
+              </button>
+            </div>
+
+            <!-- SECTION A: MULTI-COLOR .3MF EXPORTS (BAMBU STUDIO READY) -->
+            <div class="space-y-2 pt-1">
+              <div class="flex items-center justify-between">
+                <span class="text-[11px] font-bold uppercase tracking-wider text-emerald-300">🎨 1. ไฟล์ .3MF มีสีติดไปในไฟล์ (Bambu Studio)</span>
+              </div>
+
+              <!-- 3MF Option 1: Multi-Color Keycap + Name/Decor (AMS / Bambu Studio) -->
+              <button id="export-3mf-keycap-ams" class="w-full group flex items-center justify-between p-3 rounded-xl bg-gradient-to-r from-emerald-950/90 to-slate-950 hover:from-emerald-900/70 hover:to-slate-800 border border-emerald-500/50 hover:border-emerald-400 transition text-left cursor-pointer">
+                <div class="pr-2">
+                  <div class="text-xs font-bold text-emerald-200 group-hover:text-white transition">ฝาปุ่ม + ชื่อ + ของตกแต่ง (มีสีครบ 2 สี)</div>
+                  <div class="text-[11px] text-slate-300">เปิดใน Bambu Studio แล้วสีที่ 1 &amp; 2 ติดไปอัตโนมัติ ไม่ต้องมานั่งลงสีเอง!</div>
+                </div>
+                <span class="px-2.5 py-1.5 rounded-lg bg-emerald-600 group-hover:bg-emerald-500 text-white text-xs font-bold transition shrink-0">3MF ↓</span>
+              </button>
+
+              <!-- 3MF Option 2: Full Build Plate (Base + Colored Keycap + Colored Name/Decor) -->
+              <button id="export-3mf-plate" class="w-full group flex items-center justify-between p-3 rounded-xl bg-slate-950 hover:bg-slate-800 border border-emerald-500/35 hover:border-emerald-400 transition text-left cursor-pointer">
+                <div class="pr-2">
+                  <div class="text-xs font-bold text-emerald-300 group-hover:text-white transition">จัดวางครบชุดลงฐานพิมพ์เดียว (ฐาน + ฝาปุ่มมีสี)</div>
+                  <div class="text-[11px] text-slate-400">วางฐานและฝาปุ่มคู่กันบนแผ่นพิมพ์ Z=0 พร้อมสีครบทุกชิ้นส่วน</div>
+                </div>
+                <span class="px-2.5 py-1.5 rounded-lg bg-slate-800 group-hover:bg-emerald-500 text-emerald-200 group-hover:text-white text-xs font-bold transition shrink-0">3MF ↓</span>
+              </button>
+            </div>
+
+            <!-- SECTION B: NO-AMS GLUE-TOGETHER SEPARATE PARTS -->
+            <div class="space-y-2 pt-2 border-t border-slate-700/70">
+              <div class="flex items-center justify-between">
+                <span class="text-[11px] font-bold uppercase tracking-wider text-pink-300">🧩 2. แยกชิ้นสำหรับไม่มี AMS (พิมพ์แยกสีแล้วทากาวติด)</span>
+              </div>
+
+              <!-- Separate 1: Base Housing -->
+              <button id="export-base" class="w-full group flex items-center justify-between p-3 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 hover:border-pink-500/60 transition text-left cursor-pointer">
+                <div class="pr-2">
+                  <div class="text-xs font-bold text-white group-hover:text-pink-300 transition">ชิ้นที่ 1: ฐานพวงกุญแจ (1_Base_Housing.stl)</div>
+                  <div class="text-[11px] text-slate-400">พิมพ์สีที่ 1 · ฐานคว้านกลวง + แป้นล็อกสวิตช์ MX + ห่วงด้านบน</div>
+                </div>
+                <span class="px-2.5 py-1.5 rounded-lg bg-slate-800 group-hover:bg-pink-500 text-white text-xs font-semibold transition shrink-0">STL ↓</span>
+              </button>
+
+              <!-- Separate 2: Keycap Face Only -->
+              <button id="export-keycap-only" class="w-full group flex items-center justify-between p-3 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 hover:border-pink-500/60 transition text-left cursor-pointer">
+                <div class="pr-2">
+                  <div class="text-xs font-bold text-white group-hover:text-pink-300 transition">ชิ้นที่ 2: แป้นตัวอักษรหลัก (2_Keycap_Face.stl)</div>
+                  <div class="text-[11px] text-slate-400">พิมพ์สีที่ 2 · หน้าแป้นกดเรียบ + แกนเสียบ MX (+) ด้านใต้</div>
+                </div>
+                <span class="px-2.5 py-1.5 rounded-lg bg-slate-800 group-hover:bg-pink-500 text-white text-xs font-semibold transition shrink-0">STL ↓</span>
+              </button>
+
+              <!-- Separate 3: Lower Skirt & Letter Head Accents (for No-AMS Glue-Together) -->
+              <button id="export-keycap-accents" class="w-full group flex items-center justify-between p-3 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 hover:border-pink-500/60 transition text-left cursor-pointer">
+                <div class="pr-2">
+                  <div class="text-xs font-bold text-white group-hover:text-pink-300 transition">ชิ้นที่ 3: ขอบล่างปุ่ม &amp; ไส้หัวตัวอักษร (3_Cap_Rim_And_Heads.stl)</div>
+                  <div class="text-[11px] text-slate-400">พิมพ์สีที่ 1 · ขอบล่างแป้นกดและเม็ดหัวตัวอักษรแยกชิ้นสำหรับทากาวประกอบ</div>
+                </div>
+                <span class="px-2.5 py-1.5 rounded-lg bg-slate-800 group-hover:bg-pink-500 text-white text-xs font-semibold transition shrink-0">STL ↓</span>
+              </button>
+
+              <!-- Separate 4: Name Text & Decorations Only (for No-AMS Glue-Together) -->
+              <button id="export-text-only" class="w-full group flex items-center justify-between p-3 rounded-xl bg-slate-950 hover:bg-slate-800 border border-pink-500/40 hover:border-pink-500 transition text-left cursor-pointer">
+                <div class="pr-2">
+                  <div class="text-xs font-bold text-pink-300">ชิ้นที่ 4: ชื่อ &amp; ของตกแต่งแยกชิ้น (4_Name_And_Decor_Glue.stl)</div>
+                  <div class="text-[11px] text-slate-400">พิมพ์สีที่ 1 · ตัวอักษรชื่อและสัญลักษณ์วางราบ Z=0 สำหรับทากาวติดบนหน้าปุ่ม</div>
+                </div>
+                <span class="px-2.5 py-1.5 rounded-lg bg-pink-600 group-hover:bg-pink-500 text-white text-xs font-semibold transition shrink-0">STL ↓</span>
+              </button>
+            </div>
+
+            <!-- SECTION C: COMBINED STL OPTIONS -->
+            <div class="space-y-2 pt-2 border-t border-slate-700/70">
+              <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400">📦 3. ไฟล์ STL รวมชิ้น (สำหรับสลับสีเลเยอร์ M600)</span>
+
+              <!-- Combined Keycap + Name -->
+              <button id="export-keycap-merged" class="w-full group flex items-center justify-between p-2.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-700 transition text-left cursor-pointer">
+                <div class="pr-2">
+                  <div class="text-xs font-semibold text-slate-200">ฝาปุ่ม + ชื่อรวมชิ้นเดียว (Keycap_Plus_Text.stl)</div>
+                  <div class="text-[10px] text-slate-400">สั่ง Pause เปลี่ยนเส้นพลาสติกที่เลเยอร์ตัวหนังสือ</div>
+                </div>
+                <span class="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300 text-xs font-semibold shrink-0">STL ↓</span>
+              </button>
+
+              <!-- Full Assembly Preview -->
+              <button id="export-full" class="w-full group flex items-center justify-between p-2.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-700 transition text-left cursor-pointer">
+                <div class="pr-2">
+                  <div class="text-xs font-semibold text-slate-200">รวมทุกชิ้นส่วนประกอบร่าง (Full_Assembly.stl)</div>
+                  <div class="text-[10px] text-slate-400">สำหรับเช็คขนาดหรือเรนเดอร์รวม</div>
+                </div>
+                <span class="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300 text-xs font-semibold shrink-0">STL ↓</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </aside>
+
+    <!-- RIGHT MAIN VIEWPORT: Interactive 3D Canvas -->
+    <section class="relative flex-1 h-[54vh] lg:h-full canvas-bg overflow-hidden flex items-center justify-center">
+
+      <!-- Top Floating Badges: Dimensions & View Mode -->
+      <div class="absolute top-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2 pointer-events-none z-10">
+
+        <!-- Dimension Badge & 3D Scale Grid Toggle -->
+        <div class="pointer-events-auto flex items-center gap-1.5">
+          <div class="bg-white/95 backdrop-blur-md text-slate-800 px-3.5 py-1.5 rounded-full shadow-md border border-slate-200/80 flex items-center gap-2 text-xs sm:text-sm font-bold">
+            <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+            <span id="badge-dimensions">ขนาด ~5.4 × 5.8 ซม.</span>
+          </div>
+          <button id="btn-toggle-scale" title="เปิด/ปิดสเกลขนาด (ซม.) ด้านหลังชิ้นงาน" class="px-3 py-1.5 rounded-full shadow-md border text-xs font-bold transition cursor-pointer bg-pink-500 text-white border-pink-400 hover:bg-pink-400">
+            📏 สเกล ซม.
+          </button>
+        </div>
+
+        <!-- View Mode Switcher -->
+        <div class="pointer-events-auto bg-slate-900/90 backdrop-blur-md p-1 rounded-full shadow-lg border border-slate-700/80 flex items-center gap-1">
+          <button data-view="assembled" class="view-mode-btn px-3 py-1 rounded-full text-xs font-semibold bg-pink-500 text-white shadow transition cursor-pointer">
+            ประกอบร่าง
+          </button>
+          <button data-view="exploded" class="view-mode-btn px-3 py-1 rounded-full text-xs font-semibold text-slate-300 hover:text-white transition cursor-pointer">
+            แยกชิ้นส่วน
+          </button>
+          <button data-view="bottom" class="view-mode-btn px-3 py-1 rounded-full text-xs font-semibold text-slate-300 hover:text-white transition cursor-pointer">
+            ดูใต้ฐาน MX
+          </button>
+        </div>
+      </div>
+
+      <!-- Loading Overlay -->
+      <div id="loader-overlay" class="absolute inset-0 bg-slate-900/85 backdrop-blur-sm flex flex-col items-center justify-center z-30 transition-opacity duration-300">
+        <div class="w-10 h-10 border-4 border-pink-500 border-t-transparent rounded-full animate-spin mb-3"></div>
+        <p class="text-sm font-medium text-white">กำลังโหลดฟอนต์ 3D ภาษาไทย (Mali) และภาษาอังกฤษ (Nunito)...</p>
+      </div>
+
+      <!-- 3D WebGL Canvas Container -->
+      <div id="canvas-container" class="w-full h-full cursor-grab active:cursor-grabbing"></div>
+
+      <!-- Bottom Camera Angle & Interaction Hint -->
+      <div class="absolute bottom-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2 pointer-events-none z-10">
+        <div class="pointer-events-auto bg-slate-900/85 backdrop-blur-md text-slate-100 px-3.5 py-1.5 rounded-xl text-[11px] border border-slate-700/70 hidden sm:flex items-center gap-2">
+          <span>🖱️ ลากเพื่อหมุน · แตะที่ตัวอักษรเพื่อลองกด</span>
+        </div>
+
+        <div class="pointer-events-auto flex items-center gap-1.5 ml-auto">
+          <button data-cam="front" class="cam-preset-btn px-2.5 py-1.5 rounded-xl bg-white/95 hover:bg-white text-slate-800 text-xs font-semibold shadow border border-slate-200 transition cursor-pointer">
+            ด้านหน้า
+          </button>
+          <button data-cam="iso" class="cam-preset-btn px-2.5 py-1.5 rounded-xl bg-white/95 hover:bg-white text-slate-800 text-xs font-semibold shadow border border-slate-200 transition cursor-pointer">
+            มุมเฉียง 3D
+          </button>
+          <button data-cam="bottom" class="cam-preset-btn px-2.5 py-1.5 rounded-xl bg-white/95 hover:bg-white text-slate-800 text-xs font-semibold shadow border border-slate-200 transition cursor-pointer">
+            ใต้ฐาน
+          </button>
+        </div>
+      </div>
+
+      <!-- Toast Notification -->
+      <div id="toast-box" class="fixed bottom-16 left-1/2 -translate-x-1/2 bg-slate-900 text-white px-4 py-2.5 rounded-2xl shadow-2xl border border-pink-500/40 text-xs font-medium flex items-center gap-2 opacity-0 pointer-events-none transition-all duration-300 z-50">
+        <span class="text-pink-400">✔</span>
+        <span id="toast-msg">ดาวน์โหลดไฟล์ STL สำเร็จ!</span>
+      </div>
+
+    </section>
+  </main>
+
+  <!-- 3D Printing Guide Modal -->
+  <div id="guide-modal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm hidden items-center justify-center p-4 z-50">
+    <div class="bg-slate-900 border border-slate-700 rounded-3xl max-w-lg w-full p-5 sm:p-6 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <h2 class="text-base sm:text-lg font-bold text-white flex items-center gap-2">
+          <span>🖨️ คู่มือการพิมพ์ 3D (Bambu Lab / FDM)</span>
+        </h2>
+        <button id="btn-close-guide" class="w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center cursor-pointer">✕</button>
+      </div>
+
+      <div class="space-y-3 text-xs text-slate-300 leading-relaxed">
+        <div class="bg-slate-800/70 p-3 rounded-2xl border border-slate-700/70 space-y-1">
+          <div class="font-bold text-pink-300">1. การตั้งค่า Slicer แนะนำ</div>
+          <ul class="list-disc list-inside space-y-1 text-slate-300">
+            <li><strong>Layer Height:</strong> 0.16 – 0.20 มม. (ไม่ต้องใช้ Support ทุกชิ้น!)</li>
+            <li><strong>Top Surface Pattern:</strong> เปิด <em>Ironing (Topmost surface)</em> เพื่อผิวหน้าตัวอักษรเรียบเนียนเหมือนงานฉีดพลาสติก</li>
+            <li><strong>Infill:</strong> 15% Gyroid / Grid, <strong>Wall Loops:</strong> 2–3 ชั้น</li>
+          </ul>
+        </div>
+
+        <div class="bg-slate-800/70 p-3 rounded-2xl border border-slate-700/70 space-y-1">
+          <div class="font-bold text-emerald-300">2. วิธีพิมพ์ 2 สี (Two-Tone) ให้สวยคมชัด</div>
+          <ul class="list-disc list-inside space-y-1 text-slate-300">
+            <li><strong>วิธีที่ A (เครื่อง 1 หัวฉีด - แนะนำ):</strong> พิมพ์ <code>1_Base_Housing.stl</code> ด้วยสีที่ 1 และพิมพ์ <code>4_Keycap_Plus_Text_Combined.stl</code> ด้วยสีที่ 2 โดยตั้ง <em>Pause at Height (M600)</em> ตรงเลเยอร์แรกที่เริ่มพิมพ์ตัวอักษรชื่อเพื่อสลับเส้นพลาสติกเป็นสีที่ 1</li>
+            <li><strong>วิธีที่ B (พิมพ์แยก 3 ชิ้น / AMS):</strong> พิมพ์ <code>1_Base_Housing.stl</code> + <code>3_Name_Text.stl</code> (สีที่ 1) และ <code>2_Keycap_Face.stl</code> (สีที่ 2) แล้วทากาวร้อน/กาวโมเดลติดชื่อลงบนฝาปุ่ม</li>
+          </ul>
+        </div>
+
+        <div class="bg-slate-800/70 p-3 rounded-2xl border border-slate-700/70 space-y-1">
+          <div class="font-bold text-amber-300">3. การประกอบสวิตช์ Mechanical MX</div>
+          <p>ใช้สวิตช์ Mechanical Keyboard ทั่วไป (แนะนำแบบ Clicky เช่น Kailh Box White / Jade / Cherry Blue) <strong>ตัดขาพินโลหะ 2 ขาใต้สวิตช์ออกด้วยคีมตัดลวด</strong> จากนั้นกดสวิตช์ลงในช่อง 14×14 มม. ของฐาน และกดฝาปุ่มลงบนแกน (+) ด้านบน</p>
+        </div>
+      </div>
+
+      <div class="pt-1 flex justify-end">
+        <button id="btn-close-guide-bottom" class="px-5 py-2 rounded-xl bg-pink-500 hover:bg-pink-400 text-white text-xs font-semibold transition cursor-pointer">
+          เข้าใจแล้ว เริ่มออกแบบเลย
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    /**
+     * 3D Letter Clicker Keychain Studio (Thai & English + STL Export)
+     * - Loads real TTF fonts via opentype.js (Mali, Nunito, Sarabun, Sriracha, Pridi)
+     * - Preserves Thai letter heads (หัวตัวอักษร) and English counters in Color 1
+     * - Centers the MX switch cavity + locking plate at (0, 0) or closest interior fit
+     * - Exports manifold, Z=0-aligned, millimeter-scale STL files ready for 3D printing
+     */
+
+    // =========================================================================
+    // 1. STATE & CONSTANTS
+    // =========================================================================
+    const THAI_CONSONANTS = [
+      'ก','ข','ฃ','ค','ฅ','ฆ','ง','จ','ฉ','ช','ซ','ฌ','ญ','ฎ','ฏ','ฐ','ฑ','ฒ','ณ',
+      'ด','ต','ถ','ท','ธ','น','บ','ป','ผ','ฝ','พ','ฟ','ภ','ม','ย','ร','ล','ว',
+      'ศ','ษ','ส','ห','ฬ','อ','ฮ'
+    ];
+    const EN_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+    const THAI_LEADING_VOWELS = new Set(['เ', 'แ', 'โ', 'ใ', 'ไ']);
+
+    const BAMBU_SWATCHES = [
+      { name: 'ดำสนิท (Jet Black)', hex: '#050507' },
+      { name: 'เทาเข้ม (Charcoal)', hex: '#27272a' },
+      { name: 'ขาวบริสุทธิ์ (White)', hex: '#ffffff' },
+      { name: 'ครีมเบจ (Cream)', hex: '#f5e6d3' },
+      { name: 'ชมพูสด (Hot Pink)', hex: '#f472b6' },
+      { name: 'ชมพูเข้ม (Magenta)', hex: '#ec4899' },
+      { name: 'ชมพูพาสเทล (Pastel Pink)', hex: '#fbcfe8' },
+      { name: 'แดงสด (Crimson Red)', hex: '#ef4444' },
+      { name: 'แดงเบอร์กันดี (Wine)', hex: '#991b1b' },
+      { name: 'ส้มสดใส (Orange)', hex: '#fb923c' },
+      { name: 'เหลืองสด (Yellow)', hex: '#facc15' },
+      { name: 'เหลืองเลมอน (Lemon)', hex: '#fef08a' },
+      { name: 'เขียวมิ้นท์ (Mint)', hex: '#34d399' },
+      { name: 'เขียวเข้ม (Forest)', hex: '#15803d' },
+      { name: 'เขียวพาสเทล (Sage)', hex: '#a7f3d0' },
+      { name: 'ฟ้าสดใส (Sky Blue)', hex: '#38bdf8' },
+      { name: 'น้ำเงินเข้ม (Cobalt)', hex: '#2563eb' },
+      { name: 'กรมท่า (Navy)', hex: '#1e3a8a' },
+      { name: 'ม่วงลาเวนเดอร์ (Lavender)', hex: '#c084fc' },
+      { name: 'ม่วงเข้ม (Royal Purple)', hex: '#7e22ce' }
+    ];
+
+    const RING_SWATCHES = [
+      { name: 'เงินโครเมียม (Silver)', hex: '#dbe2ea' },
+      { name: 'ดำด้าน (Matte Black)', hex: '#18181b' },
+      { name: 'ขาว (White)', hex: '#f8fafc' },
+      { name: 'ชมพูอ่อน (Pastel Pink)', hex: '#f9a8d4' },
+      { name: 'ชมพูสด (Hot Pink)', hex: '#ec4899' },
+      { name: 'แดง (Red)', hex: '#dc2626' },
+      { name: 'ส้ม (Orange)', hex: '#f97316' },
+      { name: 'เหลือง (Yellow)', hex: '#facc15' },
+      { name: 'เขียว (Green)', hex: '#16a34a' },
+      { name: 'ฟ้าอ่อน (Sky Blue)', hex: '#38bdf8' },
+      { name: 'น้ำเงิน (Blue)', hex: '#2563eb' },
+      { name: 'กรมท่า (Navy)', hex: '#1e3a8a' },
+      { name: 'ม่วง (Purple)', hex: '#9333ea' },
+      { name: 'เบจ/ทอง (Beige Gold)', hex: '#d6b491' }
+    ];
+
+    const FONT_PRESETS = {
+      mali: {
+        enUrls: [
+          'https://cdn.jsdelivr.net/npm/@fontsource/nunito@5.0.8/files/nunito-latin-900-normal.woff',
+          'https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/fredokaone/FredokaOne-Regular.ttf',
+          'https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/mali/Mali-Bold.ttf'
+        ],
+        thUrls: [
+          'https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/mali/Mali-Bold.ttf'
+        ]
+      },
+      sarabun: {
+        enUrls: [
+          'https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/sarabun/Sarabun-ExtraBold.ttf',
+          'https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/mali/Mali-Bold.ttf'
+        ],
+        thUrls: [
+          'https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/sarabun/Sarabun-ExtraBold.ttf',
+          'https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/mali/Mali-Bold.ttf'
+        ]
+      },
+      comic: {
+        enUrls: [
+          'https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/titanone/TitanOne-Regular.ttf',
+          'https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/chonburi/Chonburi-Regular.ttf'
+        ],
+        thUrls: [
+          'https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/chonburi/Chonburi-Regular.ttf',
+          'https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/mali/Mali-Bold.ttf'
+        ]
+      },
+      pridi: {
+        enUrls: [
+          'https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/pridi/Pridi-Bold.ttf',
+          'https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/mali/Mali-Bold.ttf'
+        ],
+        thUrls: [
+          'https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/pridi/Pridi-Bold.ttf',
+          'https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/mali/Mali-Bold.ttf'
+        ]
+      }
+    };
+
+    // Exportable STL & 3MF geometries (kept in clean mm coordinates at Z=0)
+    const printableGeos = {
+      base: null,
+      keycapOnly: null,
+      keycapTopOnly: null,
+      keycapLowerAndAccents: null,
+      textOnly: null,
+      keycapPlusText: null,
+      fullAssembly: null,
+      // Raw relative geometries (before Z=0 shifting) for multi-color 3MF assembly
+      rawKeycapTop: null,
+      rawKeycapLower: null,
+      rawDetailAccent: null,
+      rawTextAndDecorOnCap: null
+    };
+
+    const DECOR_CATEGORIES = [
+      { id: 'all',       emoji: '✨', label: 'ทั้งหมด' },
+      { id: 'animals',   emoji: '🐾', label: 'สัตว์' },
+      { id: 'space',     emoji: '⭐', label: 'ดวงดาว' },
+      { id: 'princess',  emoji: '👑', label: 'เจ้าหญิง' },
+      { id: 'superhero', emoji: '⚡', label: 'ซูปเปอร์ฮีโร่' },
+      { id: 'items',     emoji: '🎒', label: 'ของใช้' },
+      { id: 'cute',      emoji: '💖', label: 'น่ารัก' }
+    ];
+
+    const DECOR_CATALOG = [
+      // หมวด: สัตว์
+      { type: 'bear',      category: 'animals',   emoji: '🐻', label: 'น้องหมี' },
+      { type: 'cat',       category: 'animals',   emoji: '🐱', label: 'น้องแมว' },
+      { type: 'bunny',     category: 'animals',   emoji: '🐰', label: 'กระต่าย' },
+      { type: 'paw',       category: 'animals',   emoji: '🐾', label: 'อุ้งเท้า' },
+      { type: 'butterfly', category: 'animals',   emoji: '🦋', label: 'ผีเสื้อ' },
+      { type: 'fish',      category: 'animals',   emoji: '🐟', label: 'ปลา' },
+
+      // หมวด: ดวงดาว
+      { type: 'star',      category: 'space',     emoji: '⭐', label: 'ดาว' },
+      { type: 'sparkle',   category: 'space',     emoji: '✨', label: 'วิบวับ' },
+      { type: 'moon',      category: 'space',     emoji: '🌙', label: 'พระจันทร์' },
+      { type: 'planet',    category: 'space',     emoji: '🪐', label: 'ดาวเสาร์' },
+      { type: 'rocket',    category: 'space',     emoji: '🚀', label: 'จรวด' },
+      { type: 'sun',       category: 'space',     emoji: '☀️', label: 'พระอาทิตย์' },
+
+      // หมวด: เจ้าหญิง
+      { type: 'crown',     category: 'princess',  emoji: '👑', label: 'มงกุฎ' },
+      { type: 'tiara',     category: 'princess',  emoji: '👸', label: 'เทียร่า' },
+      { type: 'diamond',   category: 'princess',  emoji: '💎', label: 'เพชร' },
+      { type: 'wand',      category: 'princess',  emoji: '🪄', label: 'คทาวิเศษ' },
+      { type: 'castle',    category: 'princess',  emoji: '🏰', label: 'ปราสาท' },
+      { type: 'swan',      category: 'princess',  emoji: '🦢', label: 'หงส์' },
+
+      // หมวด: ซูปเปอร์ฮีโร่
+      { type: 'lightning', category: 'superhero', emoji: '⚡', label: 'สายฟ้า' },
+      { type: 'shield',    category: 'superhero', emoji: '🛡️', label: 'โล่ฮีโร่' },
+      { type: 'bat',       category: 'superhero', emoji: '🦇', label: 'ค้างคาว' },
+      { type: 'mask',      category: 'superhero', emoji: '🦸', label: 'หน้ากาก' },
+      { type: 'spider',    category: 'superhero', emoji: '🕷️', label: 'แมงมุม' },
+      { type: 'sword',     category: 'superhero', emoji: '🗡️', label: 'ดาบฮีโร่' },
+
+      // หมวด: ของใช้
+      { type: 'music',     category: 'items',     emoji: '🎵', label: 'โน้ตเพลง' },
+      { type: 'coffee',    category: 'items',     emoji: '☕', label: 'แก้วกาแฟ' },
+      { type: 'camera',    category: 'items',     emoji: '📷', label: 'กล้อง' },
+      { type: 'glasses',   category: 'items',     emoji: '🕶️', label: 'แว่นตา' },
+      { type: 'gamepad',   category: 'items',     emoji: '🎮', label: 'จอยเกม' },
+      { type: 'key',       category: 'items',     emoji: '🔑', label: 'กุญแจ' },
+
+      // หมวด: น่ารัก
+      { type: 'heart',        category: 'cute', emoji: '❤️', label: 'หัวใจ' },
+      { type: 'double_heart', category: 'cute', emoji: '💕', label: 'หัวใจคู่' },
+      { type: 'flower',       category: 'cute', emoji: '🌸', label: 'ดอกไม้' },
+      { type: 'bowtie',       category: 'cute', emoji: '🎀', label: 'โบว์' },
+      { type: 'cloud',        category: 'cute', emoji: '☁️', label: 'ก้อนเมฆ' },
+      { type: 'icecream',     category: 'cute', emoji: '🍦', label: 'ไอศกรีม' }
+    ];
+
+    const state = {
+      langTab: 'en',              // 'en' or 'th'
+      fontPreset: 'mali',         // 'mali', 'sarabun', 'comic', 'pridi'
+      letter: 'M',
+      customText: 'Mint',
+      autoPickLetter: true,
+      textSize: 6.8,
+      textRotation: 90,
+      textX: 14.0,
+      textY: -4.0,
+      textHeight: 1.2,
+      overallScale: 1.0,
+      chunkiness: 1.0,
+      fillGaps: true,             // Smoothly closes letter gaps/concavities so MX switch never protrudes
+      hollowShell: true,          // Hollows out base housing & keycap underside to save filament
+      color1KeycapBase: true,     // Color 1 for keycap lower rim & recessed gaps
+      switchMode: 'smart-center', // 'smart-center' or 'force-center'
+      hasLoop: true,
+      loopPos: 'center',          // 'left', 'center', 'right'
+      loopSize: 1.0,              // 0.70 - 1.40 scale factor for eyelet size
+      loopOffsetX: 0.0,           // Fine X offset (mm)
+      loopOffsetY: 0.0,           // Fine Y offset (mm)
+      showMetalRing: true,
+      ringStyle: 'o-spring',      // 'o-spring', 'u-spin', 'classic'
+      ringColor: '#dbe2ea',       // Chrome silver default, customizable to any color
+      showScaleGrid: true,        // 3D cm ruler grid behind model that rotates with it
+      colorBase: '#050507',       // Color 1: Base housing, raised border rim, detail accents & name text
+      colorKeycap: '#f472b6',     // Color 2: Main letter keycap top face
+      decorCategory: 'all',       // Selected decoration category tab
+      decorations: [],            // Array of { id, type, size, x, y, rotation, height }
+      selectedDecorId: null,
+      viewMode: 'assembled',      // 'assembled', 'exploded', 'bottom'
+      pressDepth: 0,
+      targetPressDepth: 0
+    };
+
+    // Font cache so switching presets is instant after first load
+    const fontCache = {};
+    const fonts = { en: null, th: null };
+
+    // Key mechanical dimensions (in millimeters) — Recalculated from real MX switch stack-up:
+    // MX bottom pin-trimmed housing below plate = 5.0mm (needs >= 6.8mm clearance below plate)
+    // MX plate top -> stem top at rest = 10.6mm; stem socket sits 4.2mm deep -> keycap top at rest = 17.0mm
+    // Base outer wall = 14.8mm & keycap skirt = 6.4mm -> keycap overlaps 2.1mm inside base wall even at rest (zero gap!)
+    const DIMS = {
+      BASE_FLOOR_H: 1.2,          // Ultra-slim closed bottom floor (saves filament, stays rigid)
+      BASE_WALL_H: 14.8,          // Taller outer housing rim (eliminates side gap under keycap at rest)
+      BASE_WALL_THICK: 1.8,       // Slim outer perimeter wall thickness
+      LOCK_PLATE_Z0: 8.6,         // Raised MX locking plate (7.4mm deep pocket below for MX switch bottom)
+      LOCK_PLATE_H: 1.5,          // Standard MX 1.5mm snap-in plate thickness (plate top = 10.1mm)
+      MX_HOLE_SIZE: 14.1,         // Standard 14x14mm MX cutout (+0.1mm FDM tolerance)
+      MX_RELIEF_SIZE: 15.6,       // Clearance pocket below plate for MX clips
+      MX_TOWER_OUTER: 18.0,       // Minimal MX switch collar (no extra internal ribs)
+      KEYCAP_REST_Z: 12.7,        // Bottom of keycap at rest (overlaps 2.1mm inside 14.8mm base wall!)
+      KEYCAP_THICK: 6.4,          // Deeper keycap skirt + top (rest top = 19.1mm, pressed top = 15.4mm)
+      KEYCAP_TRAVEL: 3.7          // Full MX travel depth (pressed keycap bottom = 9.0mm, above collar)
+    };
+
+    // =========================================================================
+    // 2. SMART AUTO-LAYOUT & PRIMARY LETTER EXTRACTION
+    // =========================================================================
+    const AUTO_LAYOUT_PROFILES = {
+      M: { x: 14.0, y: -4.0, rot: 90, size: 6.8 },
+      A: { x: 6.5,  y: -2.0, rot: 72, size: 6.2 },
+      S: { x: 1.5,  y: -11.5, rot: 22, size: 6.0 },
+      G: { x: -12.5, y: 1.0, rot: 90, size: 6.4 },
+      L: { x: -6.5, y: -14.5, rot: 0, size: 6.2 },
+      C: { x: -12.5, y: 0.0, rot: 90, size: 6.2 },
+      D: { x: -11.0, y: 0.0, rot: 90, size: 6.4 },
+      B: { x: -11.5, y: 0.0, rot: 90, size: 6.4 },
+      E: { x: -10.5, y: 0.0, rot: 90, size: 6.4 },
+      F: { x: -9.5,  y: 2.0, rot: 90, size: 6.4 },
+      H: { x: -12.5, y: 0.0, rot: 90, size: 6.4 },
+      I: { x: 0.0,   y: 0.0, rot: 90, size: 6.0 },
+      K: { x: -11.5, y: 0.0, rot: 90, size: 6.4 },
+      N: { x: -12.5, y: 0.0, rot: 90, size: 6.4 },
+      P: { x: -10.5, y: 0.0, rot: 90, size: 6.4 },
+      R: { x: -11.5, y: 0.0, rot: 90, size: 6.4 },
+      T: { x: 0.0,   y: 13.5, rot: 0, size: 6.2 },
+      W: { x: 14.0,  y: -2.0, rot: 90, size: 6.4 },
+      'ก': { x: 10.5, y: -2.0, rot: 90, size: 6.0 },
+      'ม': { x: 11.5, y: -1.5, rot: 90, size: 6.0 },
+      'น': { x: 11.5, y: -1.5, rot: 90, size: 6.0 },
+      'อ': { x: 0.0,  y: -12.0, rot: 0, size: 5.8 }
+    };
+
+    function extractPrimaryCharacter(text) {
+      if (!text) return null;
+      const trimmed = text.trim();
+      for (const ch of trimmed) {
+        if (THAI_LEADING_VOWELS.has(ch)) continue;
+        if (THAI_CONSONANTS.includes(ch)) return { char: ch, lang: 'th' };
+        const up = ch.toUpperCase();
+        if (EN_LETTERS.includes(up)) return { char: up, lang: 'en' };
+      }
+      return null;
+    }
+
+    function applySmartAutoLayout(letter, text) {
+      const profile = AUTO_LAYOUT_PROFILES[letter];
+      const len = (text || '').trim().length;
+      const isThaiText = /[\u0E00-\u0E7F]/.test(text || '');
+
+      if (profile) {
+        state.textX = profile.x;
+        state.textY = profile.y;
+        state.textRotation = profile.rot;
+        state.textSize = profile.size;
+      } else {
+        const isThaiMain = /[\u0E00-\u0E7F]/.test(letter);
+        state.textX = isThaiMain ? 0.0 : 0.0;
+        state.textY = isThaiMain ? -10.5 : -2.0;
+        state.textRotation = 0;
+        state.textSize = 6.2;
+      }
+
+      // Gently shrink font size for longer names so they fit inside the keycap
+      if (len >= 6) {
+        state.textSize = Math.max(4.4, state.textSize - (len - 5) * 0.55);
+      }
+      if (isThaiText) {
+        state.textSize = Math.max(4.4, state.textSize * 0.92);
+      }
+      state.textSize = Math.round(state.textSize * 5) / 5;
+      syncTransformUI();
+    }
+
+    // =========================================================================
+    // 3. MECHANICAL CLICK AUDIO SYNTHESIZER (Web Audio API)
+    // =========================================================================
+    let audioCtx = null;
+
+    function playClickSound(isDown = true) {
+      try {
+        if (!audioCtx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          audioCtx = new AC();
+        }
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+
+        const now = audioCtx.currentTime;
+        // Sharp click transient
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = isDown ? 'triangle' : 'sine';
+        osc.frequency.setValueAtTime(isDown ? 2400 : 1500, now);
+        osc.frequency.exponentialRampToValueAtTime(isDown ? 320 : 480, now + 0.028);
+
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.linearRampToValueAtTime(isDown ? 0.28 : 0.14, now + 0.003);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.032);
+
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + 0.035);
+
+        // Tactile plastic bottom-out thock
+        if (isDown) {
+          const thock = audioCtx.createOscillator();
+          const thockGain = audioCtx.createGain();
+          thock.type = 'sine';
+          thock.frequency.setValueAtTime(260, now + 0.008);
+          thock.frequency.exponentialRampToValueAtTime(85, now + 0.045);
+
+          thockGain.gain.setValueAtTime(0.001, now + 0.008);
+          thockGain.gain.linearRampToValueAtTime(0.22, now + 0.012);
+          thockGain.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+
+          thock.connect(thockGain);
+          thockGain.connect(audioCtx.destination);
+          thock.start(now + 0.008);
+          thock.stop(now + 0.052);
+        }
+      } catch (err) {
+        // Ignore audio errors if autoplay policy blocks before interaction
+      }
+    }
+
+    // =========================================================================
+    // 4. THREE.JS SCENE, LIGHTING, MATERIALS & GROUPS
+    // =========================================================================
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+
+    const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 1000);
+    camera.position.set(0, -52, 74);
+    camera.up.set(0, 0, 1);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    container.appendChild(renderer.domElement);
+
+    const controls = new THREE.OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
+    controls.minDistance = 24;
+    controls.maxDistance = 180;
+    controls.target.set(0, 2, 7);
+    controls.update();
+
+    function handleResize() {
+      if (!container || !renderer || !camera) return;
+      const w = container.clientWidth || window.innerWidth;
+      const h = container.clientHeight || Math.round(window.innerHeight * 0.54);
+      camera.aspect = w / Math.max(h, 1);
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h, false);
+    }
+    window.addEventListener('resize', handleResize);
+// ... existing code ... -->
