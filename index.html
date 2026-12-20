@@ -285,6 +285,28 @@
               </button>
             </div>
 
+            <!-- Manual Switch Offset Controls (X / Y) -->
+            <div class="bg-slate-900/70 p-3 rounded-xl border border-slate-700/60 space-y-2.5">
+              <div class="flex items-center justify-between">
+                <span class="text-[11px] font-semibold text-slate-200">ขยับตำแหน่งฐานสวิตช์ MX (แกน X / Y)</span>
+                <button id="btn-reset-switch" class="text-[10px] px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-pink-300 border border-slate-700 transition cursor-pointer">รีเซ็ตกลาง</button>
+              </div>
+              <div class="space-y-1">
+                <div class="flex justify-between text-[11px]">
+                  <span class="text-slate-400">ซ้าย - ขวา (แกน X)</span>
+                  <span id="val-switch-x" class="font-mono text-pink-300 font-semibold">0.0 มม.</span>
+                </div>
+                <input id="slider-switch-x" type="range" min="-15" max="15" step="0.5" value="0" class="w-full" />
+              </div>
+              <div class="space-y-1">
+                <div class="flex justify-between text-[11px]">
+                  <span class="text-slate-400">ขึ้น - ลง (แกน Y)</span>
+                  <span id="val-switch-y" class="font-mono text-pink-300 font-semibold">0.0 มม.</span>
+                </div>
+                <input id="slider-switch-y" type="range" min="-15" max="15" step="0.5" value="0" class="w-full" />
+              </div>
+            </div>
+
             <button id="btn-autofit-center" class="w-full py-2 px-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-200 text-xs font-semibold transition cursor-pointer">
               ✨ ปรับขนาดตัวอักษรอัตโนมัติให้สวิตช์อยู่กลาง
             </button>
@@ -1083,6 +1105,8 @@
       hollowShell: true,          // Hollows out base housing & keycap underside to save filament
       color1KeycapBase: true,     // Color 1 for keycap lower rim & recessed gaps
       switchMode: 'smart-center', // 'smart-center' or 'force-center'
+      switchOffsetX: 0.0,         // Manual X offset for MX switch socket (mm)
+      switchOffsetY: 0.0,         // Manual Y offset for MX switch socket (mm)
       hasLoop: true,
       loopPos: 'center',          // 'left', 'center', 'right'
       loopSize: 1.0,              // 0.70 - 1.40 scale factor for eyelet size
@@ -1115,16 +1139,16 @@
     //   and switch stem tip reaches Z = 21.2 mm at rest / Z = 17.2 mm pressed (seats 4.4 mm cleanly into keycap socket!)
     const DIMS = {
       BASE_FLOOR_H: 1.2,          // Ultra-slim closed bottom floor (saves filament, stays rigid)
-      BASE_WALL_H: 18.0,          // Exact 18.0 mm outer base housing height
+      BASE_WALL_H: 18.5,          // Increased +0.5 mm (18.0 -> 18.5 mm outer base housing height)
       BASE_WALL_THICK: 1.8,       // Slim outer perimeter wall thickness
-      LOCK_PLATE_Z0: 6.7,         // Lowered 1.5 mm (from 8.2 -> 6.7 mm) so keycap sits flush with base when fully pressed
+      LOCK_PLATE_Z0: 7.2,         // Increased +0.5 mm (6.7 -> 7.2 mm MX switch locking plate height)
       LOCK_PLATE_H: 1.5,          // Standard MX 1.5 mm snap-in plate thickness
       MX_HOLE_SIZE: 14.1,         // Standard 14x14mm MX cutout (+0.1mm FDM tolerance)
       MX_RELIEF_SIZE: 15.6,       // Clearance pocket below plate for MX clips
       MX_TOWER_OUTER: 18.0,       // Minimal MX switch collar (no extra internal ribs)
-      KEYCAP_REST_Z: 15.6,        // Bottom of keycap at rest (15.6 + 6.4 = 22.0 mm total height; overlaps 2.4 mm inside 18.0 mm wall)
-      KEYCAP_THICK: 6.4,          // Keycap skirt + top (rest top = 22.0 mm, pressed top = 18.0 mm)
-      KEYCAP_TRAVEL: 4.0          // Full 4.0 mm MX travel depth (22.0 mm -> 18.0 mm flush with base rim)
+      KEYCAP_REST_Z: 16.1,        // Shifted +0.5 mm with base & switch plate (16.1 + 6.4 = 22.5 mm rest top)
+      KEYCAP_THICK: 6.4,          // Keycap skirt + top (rest top = 22.5 mm, pressed top = 18.5 mm flush with base)
+      KEYCAP_TRAVEL: 4.0          // Full 4.0 mm MX travel depth
     };
 
     // =========================================================================
@@ -1897,6 +1921,13 @@
         }
       }
 
+      // Apply manual switch offset (X / Y) so the user can fine-tune switch placement
+      switchCenter = {
+        ...switchCenter,
+        x: switchCenter.x + (state.switchOffsetX || 0),
+        y: switchCenter.y + (state.switchOffsetY || 0)
+      };
+
       return { outerShapes, letterFaceSource, detailHolePaths, switchCenter };
     }
 
@@ -2207,8 +2238,8 @@
       const sx = switchCenter.x;
       const sy = switchCenter.y;
 
-      // Keycap outer silhouette sits neatly inside the base rim with exact 0.65mm clearance
-      const keycapOuter = offsetShapesWithClipper(outerShapes, -(DIMS.BASE_WALL_THICK + 0.65), false);
+      // Keycap outer silhouette sits neatly inside the base rim with exact 1.0mm clearance
+      const keycapOuter = offsetShapesWithClipper(outerShapes, -(DIMS.BASE_WALL_THICK + 1.0), false);
       const capShapes = keycapOuter.length ? roundShapesCorners(keycapOuter, 2, 0.9) : outerShapes;
 
       const lowerParts = [];
@@ -3760,6 +3791,17 @@ ${modelSettingsObjectsXml}</config>`;
 
       document.getElementById('slider-loop-y').value = state.loopOffsetY;
       document.getElementById('val-loop-y').textContent = `${state.loopOffsetY >= 0 ? '+' : ''}${state.loopOffsetY.toFixed(1)} มม.`;
+
+      const swXEl = document.getElementById('slider-switch-x');
+      if (swXEl) {
+        swXEl.value = state.switchOffsetX;
+        document.getElementById('val-switch-x').textContent = `${state.switchOffsetX >= 0 ? '+' : ''}${state.switchOffsetX.toFixed(1)} มม.`;
+      }
+      const swYEl = document.getElementById('slider-switch-y');
+      if (swYEl) {
+        swYEl.value = state.switchOffsetY;
+        document.getElementById('val-switch-y').textContent = `${state.switchOffsetY >= 0 ? '+' : ''}${state.switchOffsetY.toFixed(1)} มม.`;
+      }
     }
 
     // =========================================================================
@@ -4193,6 +4235,23 @@ ${modelSettingsObjectsXml}</config>`;
 
       document.getElementById('btn-autofit-center').addEventListener('click', () => {
         autoFitScaleForCenterSwitch();
+      });
+
+      document.getElementById('slider-switch-x').addEventListener('input', (e) => {
+        state.switchOffsetX = parseFloat(e.target.value);
+        syncTransformUI();
+        rebuild3DModel();
+      });
+      document.getElementById('slider-switch-y').addEventListener('input', (e) => {
+        state.switchOffsetY = parseFloat(e.target.value);
+        syncTransformUI();
+        rebuild3DModel();
+      });
+      document.getElementById('btn-reset-switch').addEventListener('click', () => {
+        state.switchOffsetX = 0;
+        state.switchOffsetY = 0;
+        syncTransformUI();
+        rebuild3DModel();
       });
 
       // Decoration Editor Controls
