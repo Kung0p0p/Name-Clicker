@@ -481,8 +481,21 @@
               <input id="slider-text-y" type="range" min="-22" max="22" step="0.5" value="-4" class="w-full" />
             </div>
 
+            <!-- Text Relief Style: Raised vs Flush -->
+            <div class="space-y-2 pt-2 border-t border-slate-700/70">
+              <span class="text-xs font-semibold text-slate-200 block">รูปแบบผิวตัวอักษรชื่อบนแป้นกด</span>
+              <div class="grid grid-cols-2 gap-2">
+                <button data-text-style="raised" class="text-style-btn py-2 px-2.5 rounded-xl text-xs font-semibold border border-pink-500 bg-pink-500/20 text-pink-200 transition cursor-pointer">
+                  ⬆️ แบบนูน (Raised)
+                </button>
+                <button data-text-style="flush" class="text-style-btn py-2 px-2.5 rounded-xl text-xs font-semibold border border-slate-700 bg-slate-900 text-slate-300 hover:text-white transition cursor-pointer">
+                  ➖ เสมอแป้นกด (Flush)
+                </button>
+              </div>
+            </div>
+
             <!-- Extrusion Height -->
-            <div class="space-y-1.5 pt-2 border-t border-slate-700/70">
+            <div id="text-height-control" class="space-y-1.5 pt-1">
               <div class="flex justify-between text-xs">
                 <span class="text-slate-300">ความนูนของชื่อ (Text Extrude)</span>
                 <span id="val-text-height" class="font-mono text-pink-300 font-semibold">1.2 มม.</span>
@@ -688,6 +701,15 @@
               <div class="flex items-center justify-between">
                 <span class="text-[11px] font-bold uppercase tracking-wider text-pink-300">🧩 2. แยกชิ้นสำหรับไม่มี AMS (พิมพ์แยกสีแล้วทากาวติด)</span>
               </div>
+
+              <!-- One-Click Bundle ZIP for All No-AMS Parts -->
+              <button id="export-no-ams-zip" class="w-full group flex items-center justify-between p-3 rounded-xl bg-gradient-to-r from-pink-950/90 to-slate-950 hover:from-pink-900/70 hover:to-slate-800 border border-pink-500/60 hover:border-pink-400 transition text-left cursor-pointer">
+                <div class="pr-2">
+                  <div class="text-xs font-bold text-pink-200 group-hover:text-white transition">📦 ดาวน์โหลดครบชุดแยกชิ้น (กดทีเดียวได้ทุกชิ้น)</div>
+                  <div class="text-[11px] text-slate-300">รวมไฟล์ STL แยกสีครบทั้ง 4 ชิ้น + ใบสรุปสีในไฟล์ .ZIP เดียว!</div>
+                </div>
+                <span class="px-2.5 py-1.5 rounded-lg bg-pink-600 group-hover:bg-pink-500 text-white text-xs font-bold transition shrink-0">ZIP ↓</span>
+              </button>
 
               <!-- Separate 1: Base Housing -->
               <button id="export-base" class="w-full group flex items-center justify-between p-3 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 hover:border-pink-500/60 transition text-left cursor-pointer">
@@ -1053,6 +1075,7 @@
       textRotation: 90,
       textX: 14.0,
       textY: -4.0,
+      textStyle: 'raised',        // 'raised' (นูนขึ้นจากแป้น) or 'flush' (เรียบเสมอกับหน้าแป้นกด)
       textHeight: 1.2,
       overallScale: 1.0,
       chunkiness: 1.0,
@@ -1083,22 +1106,25 @@
     const fontCache = {};
     const fonts = { en: null, th: null };
 
-    // Key mechanical dimensions (in millimeters) — Recalculated from real MX switch stack-up:
-    // MX bottom pin-trimmed housing below plate = 5.0mm (needs >= 6.8mm clearance below plate)
-    // MX plate top -> stem top at rest = 10.6mm; stem socket sits 4.2mm deep -> keycap top at rest = 17.0mm
-    // Base outer wall = 14.8mm & keycap skirt = 6.4mm -> keycap overlaps 2.1mm inside base wall even at rest (zero gap!)
+    // Key mechanical dimensions (in millimeters) — Calibrated to exact measured switch (18.0 mm rest -> 14.0 mm pressed):
+    // - Base outer housing height = 18.0 mm
+    // - Base + Keycap top at rest = 22.0 mm (keycap protrudes 4.0 mm above base wall)
+    // - Base + Keycap top when pressed = 18.0 mm (flush with 18.0 mm base wall, 4.0 mm travel)
+    // - Switch total height = 18.0 mm rest / 14.0 mm pressed (~6.5 mm below snap-in plate, ~11.5 mm above plate)
+    // - MX locking plate at Z = 8.2 mm (plate top = 9.7 mm) -> switch bottom at Z = 3.2 mm (clears 1.2 mm floor by 2.0 mm),
+    //   and switch stem tip reaches Z = 21.2 mm at rest / Z = 17.2 mm pressed (seats 4.4 mm cleanly into keycap socket!)
     const DIMS = {
       BASE_FLOOR_H: 1.2,          // Ultra-slim closed bottom floor (saves filament, stays rigid)
-      BASE_WALL_H: 14.8,          // Taller outer housing rim (eliminates side gap under keycap at rest)
+      BASE_WALL_H: 18.0,          // Exact 18.0 mm outer base housing height
       BASE_WALL_THICK: 1.8,       // Slim outer perimeter wall thickness
-      LOCK_PLATE_Z0: 8.6,         // Raised MX locking plate (7.4mm deep pocket below for MX switch bottom)
-      LOCK_PLATE_H: 1.5,          // Standard MX 1.5mm snap-in plate thickness (plate top = 10.1mm)
+      LOCK_PLATE_Z0: 8.2,         // Calibrated MX locking plate (plate top = 9.7 mm for 18mm/14mm measured switch)
+      LOCK_PLATE_H: 1.5,          // Standard MX 1.5 mm snap-in plate thickness
       MX_HOLE_SIZE: 14.1,         // Standard 14x14mm MX cutout (+0.1mm FDM tolerance)
       MX_RELIEF_SIZE: 15.6,       // Clearance pocket below plate for MX clips
       MX_TOWER_OUTER: 18.0,       // Minimal MX switch collar (no extra internal ribs)
-      KEYCAP_REST_Z: 12.7,        // Bottom of keycap at rest (overlaps 2.1mm inside 14.8mm base wall!)
-      KEYCAP_THICK: 6.4,          // Deeper keycap skirt + top (rest top = 19.1mm, pressed top = 15.4mm)
-      KEYCAP_TRAVEL: 3.7          // Full MX travel depth (pressed keycap bottom = 9.0mm, above collar)
+      KEYCAP_REST_Z: 15.6,        // Bottom of keycap at rest (15.6 + 6.4 = 22.0 mm total height; overlaps 2.4 mm inside 18.0 mm wall)
+      KEYCAP_THICK: 6.4,          // Keycap skirt + top (rest top = 22.0 mm, pressed top = 18.0 mm)
+      KEYCAP_TRAVEL: 4.0          // Full 4.0 mm MX travel depth (22.0 mm -> 18.0 mm flush with base rim)
     };
 
     // =========================================================================
@@ -1825,15 +1851,21 @@
       }
 
       // Restore full chunky letter face thickness & round sharp corners smoothly
-      const baseExpand = (isThai ? 2.1 : 1.9) * state.chunkiness;
+      const isComicOpenNotch =
+        state.fontPreset === 'comic' &&
+        new Set(['E', 'F', 'M', 'N', 'Y', 'V']).has(String(letter).toUpperCase());
+      const baseExpand = isComicOpenNotch
+        ? 0.65 * state.chunkiness
+        : (isThai ? 2.1 : 1.9) * state.chunkiness;
       const rimClearance = DIMS.BASE_WALL_THICK + 0.85;
       let letterFaceSource = offsetShapesWithClipper(normalized, baseExpand, false);
-      letterFaceSource = roundShapesCorners(letterFaceSource, 3, 1.35);
+
+      letterFaceSource = roundShapesCorners(letterFaceSource, 3, isComicOpenNotch ? 0.8 : 1.35);
 
       // Outer housing silhouette expands cleanly from the rounded letter face
       let outerShapes = offsetShapesWithClipper(letterFaceSource, rimClearance, false);
 
-      if (state.fillGaps) {
+      if (state.fillGaps && !isComicOpenNotch) {
         // Morphological closing (dilate then erode) to smoothly bridge narrow gaps inside letters like M, A, S, G, ก, ม
         const closed = offsetShapesWithClipper(
           offsetShapesWithClipper(outerShapes, 4.2, false),
@@ -1843,7 +1875,7 @@
         if (closed.length) outerShapes = closed;
       }
 
-      outerShapes = roundShapesCorners(outerShapes, 2, 1.15);
+      outerShapes = roundShapesCorners(outerShapes, 2, isComicOpenNotch ? 0.75 : 1.15);
 
       let switchCenter = findOptimalSwitchCenter(outerShapes);
 
@@ -2095,6 +2127,82 @@
       return { baseGeo, loopCenter };
     }
 
+    /**
+     * Generates 2D Clipper polygon paths (in keycap XY coordinates) for the custom name text
+     * and decorations so they can be cleanly subtracted from the keycap top face in Flush mode.
+     */
+    function getNameAndDecorClipperPaths() {
+      let combinedPaths = new ClipperLib.Paths();
+
+      const addTransformedShapes = (shapes, rotDeg, tx, ty, expandMm = 0) => {
+        if (!shapes || !shapes.length) return;
+        const rad = THREE.MathUtils.degToRad(rotDeg);
+        const cos = Math.cos(rad);
+        const sin = Math.sin(rad);
+
+        let localPaths = shapesToClipperPaths(shapes, true);
+        if (expandMm !== 0 && localPaths.length) {
+          const co = new ClipperLib.ClipperOffset(2.0, 0.015 * CLIPPER_SCALE);
+          co.AddPaths(localPaths, ClipperLib.JoinType.jtRound, ClipperLib.EndType.etClosedPolygon);
+          const expanded = new ClipperLib.Paths();
+          co.Execute(expanded, expandMm * CLIPPER_SCALE);
+          localPaths = expanded;
+        }
+
+        const worldPaths = localPaths.map((path) =>
+          path.map((pt) => {
+            const lx = pt.X / CLIPPER_SCALE;
+            const ly = pt.Y / CLIPPER_SCALE;
+            const rx = lx * cos - ly * sin + tx;
+            const ry = lx * sin + ly * cos + ty;
+            return {
+              X: Math.round(rx * CLIPPER_SCALE),
+              Y: Math.round(ry * CLIPPER_SCALE)
+            };
+          })
+        );
+        combinedPaths = unionClipperPaths(combinedPaths, worldPaths);
+      };
+
+      const trimmedText = (state.customText || '').trim();
+      if (trimmedText.length > 0) {
+        const rawShapes = generateTextShapes(trimmedText, state.textSize * 1.35);
+        if (rawShapes.length) {
+          const bb = getShapesBounds(rawShapes);
+          const cx = (bb.minX + bb.maxX) * 0.5;
+          const cy = (bb.minY + bb.maxY) * 0.5;
+          const centeredShapes = rawShapes.map((s) => {
+            const pts = getCleanPolyPoints(s, 28).map((p) => new THREE.Vector2(p.x - cx, p.y - cy));
+            const ns = new THREE.Shape(pts);
+            for (const h of s.holes) {
+              const hpts = getCleanPolyPoints(h, 24).map((p) => new THREE.Vector2(p.x - cx, p.y - cy));
+              if (hpts.length >= 3) ns.holes.push(new THREE.Path(hpts));
+            }
+            return ns;
+          });
+          // Slight 0.08mm tolerance clearance for crisp inlay fit
+          addTransformedShapes(centeredShapes, state.textRotation, state.textX, state.textY, 0.08);
+        }
+      }
+
+      state.decorations.forEach((dec) => {
+        const unitShapes = createDecorShapes(dec.type);
+        if (!unitShapes.length) return;
+        const radius = dec.size * 0.5;
+        const scaledShapes = unitShapes.map((s) => {
+          const pts = s.getPoints(18).map((p) => new THREE.Vector2(p.x * radius, p.y * radius));
+          const ns = new THREE.Shape(pts);
+          for (const h of s.holes) {
+            ns.holes.push(new THREE.Path(h.getPoints(14).map((p) => new THREE.Vector2(p.x * radius, p.y * radius))));
+          }
+          return ns;
+        });
+        addTransformedShapes(scaledShapes, dec.rotation, dec.x, dec.y, 0.08);
+      });
+
+      return combinedPaths;
+    }
+
     function buildKeycapGeometry(outerShapes, letterFaceSource, detailHolePaths, switchCenter) {
       const sx = switchCenter.x;
       const sy = switchCenter.y;
@@ -2170,7 +2278,7 @@
 
       // Top Face (Color 2): Preserves crisp letter contour + cuts out Thai heads & English counters
       const faceShapesRaw = letterFaceSource.length ? letterFaceSource : capShapes;
-      const faceShapes = faceShapesRaw.map((fs) => {
+      let faceShapes = faceShapesRaw.map((fs) => {
         const fPts = getCleanPolyPoints(fs, 24);
         const s = new THREE.Shape(fPts);
         for (const hp of detailHolePaths) {
@@ -2181,6 +2289,30 @@
         }
         return s;
       });
+
+      // In Flush mode, subtract the custom name & decoration silhouettes from the top face
+      // so the inlaid text sits completely flush (Z = KEYCAP_THICK) with zero Z-fighting!
+      if (state.textStyle === 'flush') {
+        const inlayCutoutPaths = getNameAndDecorClipperPaths();
+        if (inlayCutoutPaths.length > 0) {
+          const subjectPaths = shapesToClipperPaths(faceShapes, true);
+          const clipper = new ClipperLib.Clipper();
+          clipper.AddPaths(subjectPaths, ClipperLib.PolyType.ptSubject, true);
+          clipper.AddPaths(inlayCutoutPaths, ClipperLib.PolyType.ptClip, true);
+          const diffSol = new ClipperLib.Paths();
+          clipper.Execute(
+            ClipperLib.ClipType.ctDifference,
+            diffSol,
+            ClipperLib.PolyFillType.pftNonZero,
+            ClipperLib.PolyFillType.pftNonZero
+          );
+          const cleanedDiff = ClipperLib.Clipper.CleanPolygons(diffSol, 0.015 * CLIPPER_SCALE);
+          const carvedShapes = clipperPathsToShapes(cleanedDiff);
+          if (carvedShapes.length > 0) {
+            faceShapes = carvedShapes;
+          }
+        }
+      }
 
       const keycapTopGeo = new THREE.ExtrudeGeometry(faceShapes, {
         depth: topH - 0.5,
@@ -2212,50 +2344,43 @@
       const group = new THREE.Group();
       const sx = switchCenter.x;
       const sy = switchCenter.y;
+      const plateTopZ = DIMS.LOCK_PLATE_Z0 + DIMS.LOCK_PLATE_H;
 
-      // Switch lower body seated inside the MX locking plate (5.0mm deep below plate top)
-      const lowerBody = new THREE.Mesh(
-        new THREE.BoxGeometry(13.8, 13.8, 5.2),
-        matSwitchHousing
-      );
-      lowerBody.position.set(sx, sy, DIMS.LOCK_PLATE_Z0 - 2.3);
+      // Switch lower housing (extends 6.5 mm below plate top) & upper housing (extends 7.5 mm above plate top)
+      const lowerBody = new THREE.Mesh(new THREE.BoxGeometry(13.8, 13.8, 6.5), matSwitchHousing);
+      lowerBody.position.set(sx, sy, plateTopZ - 3.25);
       group.add(lowerBody);
 
-      // Switch upper housing (kept low enough so it never pokes through the pressed keycap)
-      const upperBody = new THREE.Mesh(
-        new THREE.BoxGeometry(14.8, 14.8, 3.1),
-        matSwitchHousing
-      );
-      upperBody.position.set(sx, sy, DIMS.LOCK_PLATE_Z0 + DIMS.LOCK_PLATE_H + 1.35);
+      const upperBody = new THREE.Mesh(new THREE.BoxGeometry(13.8, 13.8, 7.5), matSwitchHousing);
+      upperBody.position.set(sx, sy, plateTopZ + 3.75);
+      upperBody.castShadow = true;
       group.add(upperBody);
 
-      // Movable MX (+) Stem Group (depresses synchronously with keycap pressDepth)
+      // Clicky MX Cross Stem (+) reaching 11.5 mm above plate top at rest (18.0 mm total switch height)
       switchStemGroup = new THREE.Group();
-      const stemBaseZ = DIMS.LOCK_PLATE_Z0 + DIMS.LOCK_PLATE_H + 3.4;
-
-      const armA = new THREE.Mesh(new THREE.BoxGeometry(4.0, 1.25, 3.2), matSwitchStem);
-      armA.position.set(sx, sy, stemBaseZ);
-      switchStemGroup.add(armA);
-
-      const armB = new THREE.Mesh(new THREE.BoxGeometry(1.25, 4.0, 3.2), matSwitchStem);
-      armB.position.set(sx, sy, stemBaseZ);
-      switchStemGroup.add(armB);
-
+      const stemBase = new THREE.Mesh(new THREE.BoxGeometry(6.8, 6.8, 2.2), matSwitchStem);
+      stemBase.position.set(sx, sy, plateTopZ + 8.4);
+      const crossH = new THREE.Mesh(new THREE.BoxGeometry(4.0, 1.2, 4.0), matSwitchStem);
+      crossH.position.set(sx, sy, plateTopZ + 9.5);
+      const crossV = new THREE.Mesh(new THREE.BoxGeometry(1.2, 4.0, 4.0), matSwitchStem);
+      crossV.position.set(sx, sy, plateTopZ + 9.5);
+      switchStemGroup.add(stemBase, crossH, crossV);
       group.add(switchStemGroup);
+
       return group;
     }
 
-    function buildCustomTextGeometry(text, fontSize, extrudeHeight) {
+    function buildCustomTextGeometry(text, fontSize, extrudeHeight, isFlush = false) {
       // Scale opentype em-size by 1.35 so actual letter cap height matches fontSize in mm
       const shapes = generateTextShapes(text, fontSize * 1.35);
       if (!shapes.length) return null;
 
       const geo = new THREE.ExtrudeGeometry(shapes, {
-        depth: Math.max(0.4, extrudeHeight),
-        bevelEnabled: true,
-        bevelThickness: 0.2,
-        bevelSize: 0.16,
-        bevelSegments: 5,
+        depth: isFlush ? Math.max(0.6, extrudeHeight) : Math.max(0.4, extrudeHeight),
+        bevelEnabled: !isFlush,
+        bevelThickness: isFlush ? 0 : 0.2,
+        bevelSize: isFlush ? 0 : 0.16,
+        bevelSegments: isFlush ? 1 : 5,
         curveSegments: 32
       });
       geo.computeBoundingBox();
@@ -2460,7 +2585,7 @@
       }
     }
 
-    function buildDecorationGeometry(dec) {
+    function buildDecorationGeometry(dec, isFlush = false) {
       const unitShapes = createDecorShapes(dec.type);
       if (!unitShapes.length) return null;
 
@@ -2475,11 +2600,11 @@
       });
 
       const geo = new THREE.ExtrudeGeometry(scaledShapes, {
-        depth: Math.max(0.4, dec.height),
-        bevelEnabled: true,
-        bevelThickness: 0.14,
-        bevelSize: 0.1,
-        bevelSegments: 2,
+        depth: isFlush ? Math.max(0.6, dec.height) : Math.max(0.4, dec.height),
+        bevelEnabled: !isFlush,
+        bevelThickness: isFlush ? 0 : 0.14,
+        bevelSize: isFlush ? 0 : 0.1,
+        bevelSegments: isFlush ? 1 : 2,
         curveSegments: 14
       });
       geo.computeBoundingBox();
@@ -2873,27 +2998,25 @@
         lowerAndAccMerged.translate(0, 0, -lowerAndAccMerged.boundingBox.min.z);
       }
       printableGeos.keycapLowerAndAccents = lowerAndAccMerged;
-
-      // Save raw aligned sub-parts for Multi-Color .3MF export
-      printableGeos.rawKeycapTop = keycapTopGeo.clone();
-      printableGeos.rawKeycapLower = keycapLowerGeo.clone();
-      printableGeos.rawDetailAccent = detailAccentGeo ? detailAccentGeo.clone() : null;
-
-      // 4A. Custom Raised Name Text (Color 1)
+      // 4A. Custom Name Text (Color 1 — Raised above keycap OR Flush inlay at KEYCAP_THICK)
+      const isFlush = state.textStyle === 'flush';
+      const flushDepth = 1.6;
       let transformedTextForCap = null;
       let flatTextForExport = null;
       const trimmedText = (state.customText || '').trim();
       if (trimmedText.length > 0) {
-        const rawTextGeo = buildCustomTextGeometry(trimmedText, state.textSize, state.textHeight);
+        const effTextDepth = isFlush ? flushDepth : state.textHeight;
+        const rawTextGeo = buildCustomTextGeometry(trimmedText, state.textSize, effTextDepth, isFlush);
         if (rawTextGeo) {
           const rotRad = THREE.MathUtils.degToRad(state.textRotation);
+          const capZOffset = isFlush ? (DIMS.KEYCAP_THICK - flushDepth) : (DIMS.KEYCAP_THICK - 0.2);
 
           transformedTextForCap = rawTextGeo.clone();
           transformedTextForCap.rotateZ(rotRad);
-          transformedTextForCap.translate(state.textX, state.textY, DIMS.KEYCAP_THICK - 0.2);
+          transformedTextForCap.translate(state.textX, state.textY, capZOffset);
 
           const textMesh = new THREE.Mesh(transformedTextForCap, matColor1BaseAndText);
-          textMesh.castShadow = true;
+          textMesh.castShadow = !isFlush;
           textMesh.receiveShadow = true;
           textMesh.userData.isClickableKeycap = true;
           textGroup.add(textMesh);
@@ -2911,16 +3034,18 @@
       const decorCapGeos = [];
       const decorFlatGeos = [];
       state.decorations.forEach((dec) => {
-        const rawDecGeo = buildDecorationGeometry(dec);
+        const decEff = isFlush ? { ...dec, height: flushDepth } : dec;
+        const rawDecGeo = buildDecorationGeometry(decEff, isFlush);
         if (!rawDecGeo) return;
         const rotRad = THREE.MathUtils.degToRad(dec.rotation);
+        const capZOffset = isFlush ? (DIMS.KEYCAP_THICK - flushDepth) : (DIMS.KEYCAP_THICK - 0.2);
 
         const capCopy = rawDecGeo.clone();
         capCopy.rotateZ(rotRad);
-        capCopy.translate(dec.x, dec.y, DIMS.KEYCAP_THICK - 0.2);
+        capCopy.translate(dec.x, dec.y, capZOffset);
 
         const decMesh = new THREE.Mesh(capCopy, matColor1BaseAndText);
-        decMesh.castShadow = true;
+        decMesh.castShadow = !isFlush;
         decMesh.receiveShadow = true;
         decMesh.userData.isClickableKeycap = true;
         decorGroup.add(decMesh);
@@ -3563,6 +3688,18 @@ ${buildItemsXml}  </build>
       document.getElementById('slider-text-height').value = state.textHeight;
       document.getElementById('val-text-height').textContent = `${state.textHeight.toFixed(1)} มม.`;
 
+      document.querySelectorAll('.text-style-btn').forEach((btn) => {
+        const active = btn.dataset.textStyle === state.textStyle;
+        btn.className = active
+          ? 'text-style-btn py-2 px-2.5 rounded-xl text-xs font-semibold border border-pink-500 bg-pink-500/20 text-pink-200 transition cursor-pointer'
+          : 'text-style-btn py-2 px-2.5 rounded-xl text-xs font-semibold border border-slate-700 bg-slate-900 text-slate-300 hover:text-white transition cursor-pointer';
+      });
+      const heightWrap = document.getElementById('text-height-control');
+      if (heightWrap) {
+        heightWrap.classList.toggle('opacity-40', state.textStyle === 'flush');
+        heightWrap.classList.toggle('pointer-events-none', state.textStyle === 'flush');
+      }
+
       const scalePct = Math.round(state.overallScale * 100);
       document.getElementById('slider-overall-scale').value = scalePct;
       document.getElementById('val-overall-scale').textContent = `${scalePct}%`;
@@ -3967,6 +4104,14 @@ ${buildItemsXml}  </build>
         rebuild3DModel();
       });
 
+      document.querySelectorAll('.text-style-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.textStyle = btn.dataset.textStyle;
+          syncTransformUI();
+          rebuild3DModel();
+        });
+      });
+
       // Overall Scale & Switch Centering Controls
       document.getElementById('toggle-fill-gaps').addEventListener('change', (e) => {
         state.fillGaps = e.target.checked;
@@ -4279,11 +4424,75 @@ ${buildItemsXml}  </build>
       });
 
       // 2. Separate Parts for No-AMS (Glue-Together) & Standard STLs
+      document.getElementById('export-no-ams-zip').addEventListener('click', async () => {
+        if (typeof JSZip === 'undefined') {
+          showToast('ไม่พบไลบรารี JSZip สำหรับรวมไฟล์');
+          return;
+        }
+        if (!printableGeos.base || !printableGeos.keycapTopOnly) {
+          showToast('ยังไม่มีข้อมูลชิ้นส่วนสำหรับส่งออก');
+          return;
+        }
+        try {
+          const exporter = new THREE.STLExporter();
+          const zip = new JSZip();
+          const tag = safeTag();
+
+          const partEntries = [
+            { geo: printableGeos.base, file: `1_Base_Housing_Color1_${tag}.stl` },
+            { geo: printableGeos.keycapTopOnly, file: `2_Keycap_Face_Color2_${tag}.stl` },
+            { geo: printableGeos.keycapLowerAndAccents, file: `3_Cap_Rim_And_Heads_${state.color1KeycapBase ? 'Color1' : 'Color2'}_${tag}.stl` },
+            { geo: printableGeos.textOnly, file: `4_Name_And_Decor_Glue_Color1_${tag}.stl` }
+          ];
+
+          let addedCount = 0;
+          partEntries.forEach(({ geo, file }) => {
+            if (geo && geo.attributes && geo.attributes.position && geo.attributes.position.count > 0) {
+              const binarySTL = exporter.parse(new THREE.Mesh(geo), { binary: true });
+              const stlBytes = binarySTL && binarySTL.buffer
+                ? new Uint8Array(binarySTL.buffer, binarySTL.byteOffset, binarySTL.byteLength)
+                : binarySTL;
+              zip.file(file, stlBytes);
+              addedCount++;
+            }
+          });
+
+          if (!addedCount) {
+            showToast('ไม่พบชิ้นส่วนสำหรับสร้างไฟล์ ZIP');
+            return;
+          }
+
+          const readmeText = [
+            `=== 3D Letter Clicker Studio — ชุดไฟล์แยกชิ้นสำหรับเครื่องไม่มี AMS ===`,
+            `ตัวอักษรหลัก: ${state.letter} | ข้อความ: ${state.customText || '(ไม่มี)'}`,
+            `สีที่ 1 (ฐาน / ชื่อ / ของตกแต่ง): ${state.colorBase}`,
+            `สีที่ 2 (หน้าแป้นตัวอักษรหลัก): ${state.colorKeycap}`,
+            ``,
+            `รายการไฟล์ในชุด (${addedCount} ชิ้น):`,
+            `1. 1_Base_Housing_Color1_${tag}.stl -> พิมพ์ด้วยสีที่ 1 (ฐานใส่สวิตช์ MX + ห่วง)`,
+            `2. 2_Keycap_Face_Color2_${tag}.stl -> พิมพ์ด้วยสีที่ 2 (หน้าแป้นตัวอักษรหลัก)`,
+            `3. 3_Cap_Rim_And_Heads_${state.color1KeycapBase ? 'Color1' : 'Color2'}_${tag}.stl -> พิมพ์ด้วย${state.color1KeycapBase ? 'สีที่ 1' : 'สีที่ 2'} (ขอบล่างปุ่ม + แกนเสียบ + ไส้หัวตัวอักษร)`,
+            `4. 4_Name_And_Decor_Glue_Color1_${tag}.stl -> พิมพ์ด้วยสีที่ 1 (ชื่อและของตกแต่ง วางราบ Z=0 สำหรับทากาวติดบนหน้าปุ่ม)`
+          ].join('\r\n');
+          zip.file(`README_วิธีแยกสีและประกอบ_${tag}.txt`, readmeText);
+
+          const zipFilename = `NoAMS_Separate_Parts_${tag}.zip`;
+          const zipBlob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+          downloadBlob(zipBlob, zipFilename, 'application/zip');
+          if (!gdriveState.accessToken || !gdriveState.autoUploadOnDownload) {
+            showToast(`ดาวน์โหลดครบชุด ${addedCount} ชิ้น (${zipFilename}) สำเร็จ!`);
+          }
+        } catch (err) {
+          console.error('No-AMS ZIP export error:', err);
+          showToast('เกิดข้อผิดพลาดระหว่างสร้างไฟล์ ZIP');
+        }
+      });
+
       document.getElementById('export-base').addEventListener('click', () => {
         downloadSTL(printableGeos.base, `1_Base_Housing_${safeTag()}.stl`);
       });
       document.getElementById('export-keycap-only').addEventListener('click', () => {
-        downloadSTL(printableGeos.keycapOnly, `2_Keycap_Face_${safeTag()}.stl`);
+        downloadSTL(printableGeos.keycapTopOnly, `2_Keycap_Face_${safeTag()}.stl`);
       });
       document.getElementById('export-keycap-accents').addEventListener('click', () => {
         downloadSTL(printableGeos.keycapLowerAndAccents, `3_Cap_Rim_And_Heads_${safeTag()}.stl`);
