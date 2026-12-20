@@ -2207,8 +2207,8 @@
       const sx = switchCenter.x;
       const sy = switchCenter.y;
 
-      // Keycap outer silhouette sits neatly inside the base rim with +0.3mm extra clearance (0.85mm total)
-      const keycapOuter = offsetShapesWithClipper(outerShapes, -(DIMS.BASE_WALL_THICK + 0.85), false);
+      // Keycap outer silhouette sits neatly inside the base rim with exact 0.4mm clearance
+      const keycapOuter = offsetShapesWithClipper(outerShapes, -(DIMS.BASE_WALL_THICK + 0.4), false);
       const capShapes = keycapOuter.length ? roundShapesCorners(keycapOuter, 2, 0.9) : outerShapes;
 
       const lowerParts = [];
@@ -3413,6 +3413,7 @@
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
   <Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>
+  <Default Extension="config" ContentType="text/xml"/>
 </Types>`
       );
 
@@ -3496,10 +3497,26 @@ ${triangles.join('\n')}
       });
 
       let buildItemsXml = '';
+      let modelSettingsObjectsXml = '';
+      const partMetaByObjId = {};
+      validParts.forEach((p, idx) => {
+        partMetaByObjId[2 + idx] = p;
+      });
+
       Object.entries(groupedComponents).forEach(([grpName, comps]) => {
         if (comps.length === 1) {
           const c = comps[0];
+          const meta = partMetaByObjId[c.objId] || {};
+          const extNum = (meta.colorIndex || 0) + 1;
           buildItemsXml += `    <item objectid="${c.objId}" transform="1 0 0 0 1 0 0 0 1 ${c.tx} ${c.ty} ${c.tz}"/>\n`;
+          modelSettingsObjectsXml += `  <object id="${c.objId}">
+    <metadata key="name" value="${grpName}"/>
+    <metadata key="extruder" value="${extNum}"/>
+    <part id="${c.objId}" subtype="normal_part">
+      <metadata key="name" value="${meta.name || grpName}"/>
+      <metadata key="extruder" value="${extNum}"/>
+    </part>
+  </object>\n`;
         } else {
           const parentId = nextObjId++;
           const compLines = comps
@@ -3511,12 +3528,28 @@ ${compLines}
       </components>
     </object>\n`;
           buildItemsXml += `    <item objectid="${parentId}"/>\n`;
+
+          const partLines = comps
+            .map((c) => {
+              const meta = partMetaByObjId[c.objId] || {};
+              const extNum = (meta.colorIndex || 0) + 1;
+              return `    <part id="${c.objId}" subtype="normal_part">
+      <metadata key="name" value="${meta.name || 'Part'}"/>
+      <metadata key="extruder" value="${extNum}"/>
+    </part>`;
+            })
+            .join('\n');
+          modelSettingsObjectsXml += `  <object id="${parentId}">
+    <metadata key="name" value="${grpName}"/>
+    <metadata key="extruder" value="1"/>
+${partLines}
+  </object>\n`;
         }
       });
 
       const modelXml = `<?xml version="1.0" encoding="UTF-8"?>
 <model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
-  <metadata name="Application">LetterClicker3DStudio</metadata>
+  <metadata name="Application">BambuStudio-01.09.00.00</metadata>
   <resources>
     <basematerials id="1">
       <base name="Color1_Base_And_Text" displaycolor="${hexColor1}"/>
@@ -3527,7 +3560,12 @@ ${objectsXml}  </resources>
 ${buildItemsXml}  </build>
 </model>`;
 
+      const modelSettingsConfig = `<?xml version="1.0" encoding="UTF-8"?>
+<config>
+${modelSettingsObjectsXml}</config>`;
+
       zip.folder('3D').file('3dmodel.model', modelXml);
+      zip.folder('Metadata').file('model_settings.config', modelSettingsConfig);
       return await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
     }
 
