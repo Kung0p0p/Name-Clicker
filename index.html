@@ -1117,7 +1117,7 @@
       BASE_FLOOR_H: 1.2,          // Ultra-slim closed bottom floor (saves filament, stays rigid)
       BASE_WALL_H: 18.0,          // Exact 18.0 mm outer base housing height
       BASE_WALL_THICK: 1.8,       // Slim outer perimeter wall thickness
-      LOCK_PLATE_Z0: 8.2,         // Calibrated MX locking plate (plate top = 9.7 mm for 18mm/14mm measured switch)
+      LOCK_PLATE_Z0: 6.7,         // Lowered 1.5 mm (from 8.2 -> 6.7 mm) so keycap sits flush with base when fully pressed
       LOCK_PLATE_H: 1.5,          // Standard MX 1.5 mm snap-in plate thickness
       MX_HOLE_SIZE: 14.1,         // Standard 14x14mm MX cutout (+0.1mm FDM tolerance)
       MX_RELIEF_SIZE: 15.6,       // Clearance pocket below plate for MX clips
@@ -2207,8 +2207,8 @@
       const sx = switchCenter.x;
       const sy = switchCenter.y;
 
-      // Keycap outer silhouette sits neatly inside the base rim with exact 0.4mm clearance
-      const keycapOuter = offsetShapesWithClipper(outerShapes, -(DIMS.BASE_WALL_THICK + 0.4), false);
+      // Keycap outer silhouette sits neatly inside the base rim with exact 0.65mm clearance
+      const keycapOuter = offsetShapesWithClipper(outerShapes, -(DIMS.BASE_WALL_THICK + 0.65), false);
       const capShapes = keycapOuter.length ? roundShapesCorners(keycapOuter, 2, 0.9) : outerShapes;
 
       const lowerParts = [];
