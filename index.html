@@ -2959,6 +2959,11 @@
         switchCenter
       );
 
+      // Save raw relative geometries for Multi-Color .3MF export
+      printableGeos.rawKeycapTop = keycapTopGeo.clone();
+      printableGeos.rawKeycapLower = keycapLowerGeo.clone();
+      printableGeos.rawDetailAccent = detailAccentGeo ? detailAccentGeo.clone() : null;
+
       const keycapTopMesh = new THREE.Mesh(keycapTopGeo, matColor2Keycap);
       keycapTopMesh.castShadow = true;
       keycapTopMesh.receiveShadow = true;
