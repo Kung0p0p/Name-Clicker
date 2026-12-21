@@ -1881,273 +1881,291 @@
       const baseExpand = isComicOpenNotch
         ? 0.65 * state.chunkiness
         : (isThai ? 2.1 : 1.9) * state.chunkiness;
-      const rimClearance = DIMS.BASE_WALL_THICK + 0.85;
+      const rimClearance = DIMS.BASE_WALL_THICK + 0.5;
       let letterFaceSource = offsetShapesWithClipper(normalized, baseExpand, false);
 
       letterFaceSource = roundShapesCorners(letterFaceSource, 3, isComicOpenNotch ? 0.8 : 1.35);
 
-      // Outer housing silhouette expands cleanly from the rounded letter face
-      let outerShapes = offsetShapesWithClipper(letterFaceSource, rimClearance, false);
-
+      // Build outer base silhouette (optionally closing narrow concavities to cover the MX switch)
+      let outerShapes = letterFaceSource;
       if (state.fillGaps && !isComicOpenNotch) {
-        // Morphological closing (dilate then erode) to smoothly bridge narrow gaps inside letters like M, A, S, G, ก, ม
-        const closed = offsetShapesWithClipper(
-          offsetShapesWithClipper(outerShapes, 4.2, false),
-          -4.2,
-          false
-        );
-        if (closed.length) outerShapes = closed;
+        const closedExpanded = offsetShapesWithClipper(outerShapes, 2.2, false);
+        const closedBack = offsetShapesWithClipper(closedExpanded, -2.2, false);
+        if (closedBack.length) outerShapes = closedBack;
       }
-
+      outerShapes = offsetShapesWithClipper(outerShapes, rimClearance, false);
       outerShapes = roundShapesCorners(outerShapes, 2, isComicOpenNotch ? 0.75 : 1.15);
 
-      let switchCenter = findOptimalSwitchCenter(outerShapes);
-
-      // If fillGaps is enabled and the switch box still pokes outside a very thin glyph (e.g. L, I, C),
-      // smoothly union a rounded switch cradle centered at switchCenter
-      if (state.fillGaps && !switchCenter.fitsCleanly) {
-        const cradleSize = DIMS.MX_TOWER_OUTER + 4.4;
-        const cradlePath = createRoundedRectClipperPath(switchCenter.x, switchCenter.y, cradleSize, cradleSize, 5.0);
-        const outerPaths = shapesToClipperPaths(outerShapes, false);
-        const merged = unionClipperPaths(outerPaths, [cradlePath]);
-        const smoothMerged = offsetShapesWithClipper(
-          offsetShapesWithClipper(clipperPathsToShapes(merged), 2.0, false),
-          -2.0,
-          false
-        );
-        if (smoothMerged.length) {
-          outerShapes = roundShapesCorners(smoothMerged, 2, 1.15);
-          switchCenter = findOptimalSwitchCenter(outerShapes);
-        }
-      }
-
-      // Apply manual switch offset (X / Y) so the user can fine-tune switch placement
-      switchCenter = {
-        ...switchCenter,
-        x: switchCenter.x + (state.switchOffsetX || 0),
-        y: switchCenter.y + (state.switchOffsetY || 0)
+      // Compute optimal switch center + apply manual X/Y offset
+      const autoCenter = findOptimalSwitchCenter(outerShapes);
+      const sx = autoCenter.x + (state.switchOffsetX || 0);
+      const sy = autoCenter.y + (state.switchOffsetY || 0);
+      const outerPolys = outerShapes.map((s) => getCleanPolyPoints(s, 24));
+      const reqHalf = (DIMS.MX_RELIEF_SIZE * 0.5) + 1.4;
+      const switchCenter = {
+        x: sx,
+        y: sy,
+        isExactCenter: Math.hypot(sx, sy) < 0.8,
+        fitsCleanly: isSwitchBoxInsideShapes(sx, sy, reqHalf, outerPolys)
       };
 
       return { outerShapes, letterFaceSource, detailHolePaths, switchCenter };
     }
 
     function autoFitScaleForCenterSwitch() {
-      const savedScale = state.overallScale;
+      const prevScale = state.overallScale;
+      state.switchOffsetX = 0;
+      state.switchOffsetY = 0;
       let foundScale = null;
-      for (let pct = 100; pct <= 160; pct += 5) {
+
+      for (let pct = 85; pct <= 160; pct += 5) {
         state.overallScale = pct / 100;
-        const { outerShapes } = getNormalizedBaseLetterShapes(state.letter);
-        const outerPolys = outerShapes.map((s) => s.getPoints(24));
-        const reqHalf = (DIMS.MX_RELIEF_SIZE * 0.5) + 1.4;
-        if (isSwitchBoxInsideShapes(0, 0, reqHalf, outerPolys)) {
-          foundScale = pct / 100;
+        const { switchCenter } = getNormalizedBaseLetterShapes(state.letter);
+        if (switchCenter.isExactCenter && switchCenter.fitsCleanly) {
+          foundScale = state.overallScale;
           break;
         }
       }
+
       if (foundScale !== null) {
         state.overallScale = foundScale;
         syncTransformUI();
         rebuild3DModel();
-        showToast(`ปรับขนาดเป็น ${Math.round(foundScale * 100)}% ให้สวิตช์อยู่กึ่งกลางพอดีแล้ว!`);
+        showToast(`ปรับขนาดเป็น ${Math.round(foundScale * 100)}% เพื่อให้สวิตช์อยู่กึ่งกลางพอดีแล้ว!`);
       } else {
-        state.overallScale = savedScale;
-        showToast('ตัวอักษรนี้มีช่องว่างตรงกลาง แนะนำเปิด "ปิดช่องเว้าตัวอักษร"');
+        state.overallScale = prevScale;
+        syncTransformUI();
+        rebuild3DModel();
+        showToast('ตัวอักษรนี้มีทรงแคบ ลองเปิด "ปิดช่องเว้าตัวอักษร" หรือขยับตำแหน่งสวิตช์เองได้ครับ');
       }
     }
 
     // =========================================================================
-    // 7. 3D GEOMETRY BUILDERS (HOLLOW BASE, KEYCAP, SWITCH, TEXT, DECORATIONS)
+    // 7. 3D GEOMETRY BUILDERS (BASE HOUSING, MX SWITCH, KEYCAP, TEXT & DECOR)
     // =========================================================================
-    function mergeSafe(geometries) {
-      const normalized = [];
-      for (const raw of geometries) {
-        if (!raw || !raw.attributes || !raw.attributes.position) continue;
-        let g = raw.index ? raw.toNonIndexed() : raw.clone();
-        if (!g.attributes.normal) g.computeVertexNormals();
-        // Strip mismatched attributes (uv, color) so mergeBufferGeometries always succeeds
-        const clean = new THREE.BufferGeometry();
-        clean.setAttribute('position', g.attributes.position);
-        clean.setAttribute('normal', g.attributes.normal);
-        normalized.push(clean);
+    function mergeSafe(geos) {
+      const valid = [];
+      for (const g of geos) {
+        if (!g || !g.attributes || !g.attributes.position || g.attributes.position.count === 0) continue;
+        const nonIdx = g.index ? g.toNonIndexed() : g.clone();
+        if (!nonIdx.attributes.normal) nonIdx.computeVertexNormals();
+        // Keep only position and normal so mergeBufferGeometries never fails on mismatched UVs
+        for (const attr of Object.keys(nonIdx.attributes)) {
+          if (attr !== 'position' && attr !== 'normal') {
+            nonIdx.deleteAttribute(attr);
+          }
+        }
+        valid.push(nonIdx);
       }
-      if (!normalized.length) return new THREE.BufferGeometry();
-      if (normalized.length === 1) return normalized[0];
-      return THREE.BufferGeometryUtils.mergeBufferGeometries(normalized, false);
+      if (!valid.length) return new THREE.BufferGeometry();
+      if (valid.length === 1) return valid[0];
+      return THREE.BufferGeometryUtils.mergeBufferGeometries(valid, false);
     }
 
     function computeGeometryVolumeMm3(geo) {
       if (!geo || !geo.attributes || !geo.attributes.position) return 0;
-      const pos = geo.attributes.position;
+      const nonIdx = geo.index ? geo.toNonIndexed() : geo;
+      const pos = nonIdx.attributes.position;
       let vol = 0;
-      const v0 = new THREE.Vector3();
-      const v1 = new THREE.Vector3();
-      const v2 = new THREE.Vector3();
+      const p0 = new THREE.Vector3();
+      const p1 = new THREE.Vector3();
+      const p2 = new THREE.Vector3();
       const cross = new THREE.Vector3();
-      const count = pos.count;
-      for (let i = 0; i < count; i += 3) {
-        v0.fromBufferAttribute(pos, i);
-        v1.fromBufferAttribute(pos, i + 1);
-        v2.fromBufferAttribute(pos, i + 2);
-        cross.crossVectors(v1, v2);
-        vol += v0.dot(cross) / 6.0;
+
+      for (let i = 0; i < pos.count; i += 3) {
+        p0.fromBufferAttribute(pos, i);
+        p1.fromBufferAttribute(pos, i + 1);
+        p2.fromBufferAttribute(pos, i + 2);
+        cross.crossVectors(p1, p2);
+        vol += p0.dot(cross) / 6.0;
       }
       return Math.abs(vol);
     }
 
-    function createHollowWallShape(outerShapes, wallThickness) {
-      const innerShapes = offsetShapesWithClipper(outerShapes, -wallThickness, false);
-      const result = [];
-      for (const os of outerShapes) {
-        const oPts = getCleanPolyPoints(os, 24);
-        const s = new THREE.Shape(oPts);
-        for (const is of innerShapes) {
-          const iPts = getCleanPolyPoints(is, 24);
-          if (iPts.length >= 3 && isPointInPoly(iPts[0], oPts)) {
-            s.holes.push(new THREE.Path(iPts));
+    function transformShapes2D(shapes, tx, ty, rotDeg, scale = 1.0, centerFirst = false) {
+      let cx = 0;
+      let cy = 0;
+      if (centerFirst) {
+        const bb = getShapesBounds(shapes);
+        cx = (bb.minX + bb.maxX) * 0.5;
+        cy = (bb.minY + bb.maxY) * 0.5;
+      }
+      const rad = THREE.MathUtils.degToRad(rotDeg || 0);
+      const cosA = Math.cos(rad);
+      const sinA = Math.sin(rad);
+
+      const xformPt = (p) => {
+        const x0 = (p.x - cx) * scale;
+        const y0 = (p.y - cy) * scale;
+        return new THREE.Vector2(
+          x0 * cosA - y0 * sinA + tx,
+          x0 * sinA + y0 * cosA + ty
+        );
+      };
+
+      return shapes.map((s) => {
+        const pts = getCleanPolyPoints(s, 24).map(xformPt);
+        const ns = new THREE.Shape(pts);
+        if (s.holes && s.holes.length) {
+          for (const h of s.holes) {
+            const hpts = getCleanPolyPoints(h, 20).map(xformPt);
+            if (hpts.length >= 3) ns.holes.push(new THREE.Path(hpts));
           }
         }
-        result.push(s);
+        return ns;
+      });
+    }
+
+    function getNameAndDecorClipperPaths() {
+      let combined = [];
+      const trimmedText = (state.customText || '').trim();
+      if (trimmedText.length > 0) {
+        const rawTextShapes = generateTextShapes(trimmedText, state.textSize * 1.35);
+        if (rawTextShapes.length) {
+          const placedText = transformShapes2D(rawTextShapes, state.textX, state.textY, state.textRotation, 1.0, true);
+          combined = unionClipperPaths(combined, shapesToClipperPaths(placedText, true));
+        }
       }
-      return result;
+
+      for (const dec of state.decorations) {
+        const unitShapes = createDecorShapes(dec.type);
+        if (!unitShapes.length) continue;
+        const placedDec = transformShapes2D(unitShapes, dec.x, dec.y, dec.rotation, dec.size * 0.5, false);
+        combined = unionClipperPaths(combined, shapesToClipperPaths(placedDec, true));
+      }
+      return combined;
     }
 
     function buildBaseHousingGeometry(outerShapes, switchCenter) {
       const parts = [];
-      const sx = switchCenter.x;
-      const sy = switchCenter.y;
+      const innerShapes = offsetShapesWithClipper(outerShapes, -DIMS.BASE_WALL_THICK, false);
 
-      // 1. Closed solid bottom floor (Z = 0 -> BASE_FLOOR_H)
+      // 1. Closed bottom floor (Z = 0 .. BASE_FLOOR_H)
       const floorGeo = new THREE.ExtrudeGeometry(outerShapes, {
         depth: DIMS.BASE_FLOOR_H,
         bevelEnabled: false,
-        curveSegments: 24
+        curveSegments: 32
       });
       parts.push(floorGeo);
 
-      if (state.hollowShell) {
-        // 2A. Filament-saving slim outer perimeter wall (Z = BASE_FLOOR_H -> BASE_WALL_H)
-        const wallShapes = createHollowWallShape(outerShapes, DIMS.BASE_WALL_THICK);
-        const wallGeo = new THREE.ExtrudeGeometry(wallShapes, {
-          depth: DIMS.BASE_WALL_H - DIMS.BASE_FLOOR_H,
-          bevelEnabled: true,
-          bevelThickness: 0.55,
-          bevelSize: 0.42,
-          bevelSegments: 6,
-          curveSegments: 32
-        });
-        wallGeo.translate(0, 0, DIMS.BASE_FLOOR_H);
-        parts.push(wallGeo);
+      // 2. Outer perimeter wall (Z = BASE_FLOOR_H .. BASE_WALL_H)
+      const wallShapes = outerShapes.map((os) => {
+        const oPts = getCleanPolyPoints(os, 28);
+        const s = new THREE.Shape(oPts);
+        for (const is of innerShapes) {
+          const iPts = getCleanPolyPoints(is, 28);
+          if (iPts.length >= 3 && isPointInPoly(iPts[0], oPts)) {
+            s.holes.push(new THREE.Path(iPts));
+          }
+        }
+        return s;
+      });
 
-        // 2B. Compact MX switch collar tower (no extra internal ribs)
-        const collarLower = createRoundedRectShape(sx, sy, DIMS.MX_TOWER_OUTER, DIMS.MX_TOWER_OUTER, 2.0);
-        const reliefHole = createRoundedRectShape(sx, sy, DIMS.MX_RELIEF_SIZE, DIMS.MX_RELIEF_SIZE, 0.6);
-        collarLower.holes.push(new THREE.Path(reliefHole.getPoints(16)));
-        const lowerCollarGeo = new THREE.ExtrudeGeometry(collarLower, {
-          depth: DIMS.LOCK_PLATE_Z0 - DIMS.BASE_FLOOR_H,
-          bevelEnabled: false
-        });
-        lowerCollarGeo.translate(0, 0, DIMS.BASE_FLOOR_H);
-        parts.push(lowerCollarGeo);
+      const wallGeo = new THREE.ExtrudeGeometry(wallShapes, {
+        depth: DIMS.BASE_WALL_H - DIMS.BASE_FLOOR_H,
+        bevelEnabled: false,
+        curveSegments: 32
+      });
+      wallGeo.translate(0, 0, DIMS.BASE_FLOOR_H - 0.05);
+      parts.push(wallGeo);
 
-        // 2C. Standard 1.5mm MX snap-in locking plate (14.1 x 14.1 mm cutout)
-        const lockPlate = createRoundedRectShape(sx, sy, DIMS.MX_TOWER_OUTER, DIMS.MX_TOWER_OUTER, 2.0);
-        const mxHole = createRoundedRectShape(sx, sy, DIMS.MX_HOLE_SIZE, DIMS.MX_HOLE_SIZE, 0.35);
-        lockPlate.holes.push(new THREE.Path(mxHole.getPoints(16)));
-        const lockPlateGeo = new THREE.ExtrudeGeometry(lockPlate, {
-          depth: DIMS.LOCK_PLATE_H,
-          bevelEnabled: false
+      // 3. MX Switch Socket Tower & 14.1x14.1mm Snap-In Locking Plate
+      const sx = switchCenter.x;
+      const sy = switchCenter.y;
+      const plateTopZ = DIMS.LOCK_PLATE_Z0 + DIMS.LOCK_PLATE_H;
+
+      // Lower relief pocket (Z = BASE_FLOOR_H .. LOCK_PLATE_Z0)
+      if (!state.hollowShell) {
+        // Solid lower base with MX clip relief pocket
+        const reliefHole = createRoundedRectShape(sx, sy, DIMS.MX_RELIEF_SIZE, DIMS.MX_RELIEF_SIZE, 0.8);
+        const solidLowerShapes = innerShapes.map((is) => {
+          const iPts = getCleanPolyPoints(is, 24);
+          const s = new THREE.Shape(iPts);
+          if (isPointInPoly({ x: sx, y: sy }, iPts)) {
+            s.holes.push(new THREE.Path(reliefHole.getPoints(12)));
+          }
+          return s;
         });
-        lockPlateGeo.translate(0, 0, DIMS.LOCK_PLATE_Z0);
-        parts.push(lockPlateGeo);
+        const solidLowerGeo = new THREE.ExtrudeGeometry(solidLowerShapes, {
+          depth: DIMS.LOCK_PLATE_Z0 - DIMS.BASE_FLOOR_H + 0.1,
+          bevelEnabled: false,
+          curveSegments: 24
+        });
+        solidLowerGeo.translate(0, 0, DIMS.BASE_FLOOR_H - 0.05);
+        parts.push(solidLowerGeo);
       } else {
-        // Solid housing mode with recessed MX cavity + locking plate
-        const lowerSolid = outerShapes.map((os) => {
-          const s = new THREE.Shape(os.getPoints(24));
-          const relief = createRoundedRectShape(sx, sy, DIMS.MX_RELIEF_SIZE, DIMS.MX_RELIEF_SIZE, 0.6);
-          s.holes.push(new THREE.Path(relief.getPoints(16)));
-          return s;
-        });
-        const lowerGeo = new THREE.ExtrudeGeometry(lowerSolid, {
-          depth: DIMS.LOCK_PLATE_Z0 - DIMS.BASE_FLOOR_H,
+        // Filament-saving MX switch collar tower
+        const towerShape = createRoundedRectShape(sx, sy, DIMS.MX_TOWER_OUTER, DIMS.MX_TOWER_OUTER, 1.6);
+        const reliefHole = createRoundedRectShape(sx, sy, DIMS.MX_RELIEF_SIZE, DIMS.MX_RELIEF_SIZE, 0.8);
+        towerShape.holes.push(new THREE.Path(reliefHole.getPoints(12)));
+        const towerGeo = new THREE.ExtrudeGeometry(towerShape, {
+          depth: DIMS.LOCK_PLATE_Z0 - DIMS.BASE_FLOOR_H + 0.1,
           bevelEnabled: false,
           curveSegments: 16
         });
-        lowerGeo.translate(0, 0, DIMS.BASE_FLOOR_H);
-        parts.push(lowerGeo);
-
-        const plateSolid = outerShapes.map((os) => {
-          const s = new THREE.Shape(os.getPoints(24));
-          const mxHole = createRoundedRectShape(sx, sy, DIMS.MX_HOLE_SIZE, DIMS.MX_HOLE_SIZE, 0.35);
-          s.holes.push(new THREE.Path(mxHole.getPoints(16)));
-          return s;
-        });
-        const plateGeo = new THREE.ExtrudeGeometry(plateSolid, {
-          depth: DIMS.LOCK_PLATE_H,
-          bevelEnabled: false,
-          curveSegments: 16
-        });
-        plateGeo.translate(0, 0, DIMS.LOCK_PLATE_Z0);
-        parts.push(plateGeo);
-
-        const upperWall = createHollowWallShape(outerShapes, DIMS.BASE_WALL_THICK + 0.6);
-        const upperGeo = new THREE.ExtrudeGeometry(upperWall, {
-          depth: DIMS.BASE_WALL_H - (DIMS.LOCK_PLATE_Z0 + DIMS.LOCK_PLATE_H),
-          bevelEnabled: true,
-          bevelThickness: 0.55,
-          bevelSize: 0.42,
-          bevelSegments: 6,
-          curveSegments: 32
-        });
-        upperGeo.translate(0, 0, DIMS.LOCK_PLATE_Z0 + DIMS.LOCK_PLATE_H);
-        parts.push(upperGeo);
+        towerGeo.translate(0, 0, DIMS.BASE_FLOOR_H - 0.05);
+        parts.push(towerGeo);
       }
 
-      // 3. Keychain eyelet loop on top edge
+      // Snap-in 1.5mm MX locking plate (Z = LOCK_PLATE_Z0 .. LOCK_PLATE_Z0 + LOCK_PLATE_H)
+      const plateShape = createRoundedRectShape(sx, sy, DIMS.MX_TOWER_OUTER, DIMS.MX_TOWER_OUTER, 1.6);
+      const mxHole = createRoundedRectShape(sx, sy, DIMS.MX_HOLE_SIZE, DIMS.MX_HOLE_SIZE, 0.35);
+      plateShape.holes.push(new THREE.Path(mxHole.getPoints(12)));
+      const plateGeo = new THREE.ExtrudeGeometry(plateShape, {
+        depth: DIMS.LOCK_PLATE_H,
+        bevelEnabled: false,
+        curveSegments: 16
+      });
+      plateGeo.translate(0, 0, DIMS.LOCK_PLATE_Z0);
+      parts.push(plateGeo);
+
+      // 4. Optional Keychain Eyelet Loop at top of base (prints flat at Z = 0, no supports needed)
       let loopCenter = null;
       if (state.hasLoop) {
         const bb = getShapesBounds(outerShapes);
-        let anchorX = 0;
-        if (state.loopPos === 'left') anchorX = bb.minX + bb.width * 0.26;
-        else if (state.loopPos === 'right') anchorX = bb.maxX - bb.width * 0.26;
-        else anchorX = (bb.minX + bb.maxX) * 0.5;
+        let lx = (bb.minX + bb.maxX) * 0.5;
+        if (state.loopPos === 'left') lx = bb.minX + bb.width * 0.22;
+        else if (state.loopPos === 'right') lx = bb.maxX - bb.width * 0.22;
+        lx += state.loopOffsetX || 0;
 
-        const lx = anchorX + state.loopOffsetX;
-        const outerR = 5.4 * state.loopSize;
-        const innerR = 2.6 * state.loopSize;
-
-        // Find highest Y near lx so the eyelet attaches seamlessly to the letter top
-        let topY = bb.maxY;
-        let localMaxY = -Infinity;
+        // Find highest contour point near lx so the eyelet attaches seamlessly to the base wall
+        let anchorY = bb.maxY;
+        let bestTopY = -Infinity;
         for (const s of outerShapes) {
-          for (const p of s.getPoints(48)) {
-            if (Math.abs(p.x - lx) <= outerR + 3.5 && p.y > localMaxY) {
-              localMaxY = p.y;
+          for (const p of getCleanPolyPoints(s, 36)) {
+            if (Math.abs(p.x - lx) <= 7.5 && p.y > bestTopY) {
+              bestTopY = p.y;
             }
           }
         }
-        if (localMaxY > -Infinity) topY = localMaxY;
+        if (bestTopY > -Infinity) anchorY = bestTopY;
 
-        const ly = topY + outerR * 0.48 + state.loopOffsetY;
+        const outerR = 5.4 * state.loopSize;
+        const innerR = 2.6 * state.loopSize;
+        const ly = anchorY + outerR * 0.42 + (state.loopOffsetY || 0);
+        const loopH = 6.2;
+
         const loopShape = new THREE.Shape();
         loopShape.absarc(lx, ly, outerR, 0, Math.PI * 2, false);
         const loopHole = new THREE.Path();
         loopHole.absarc(lx, ly, innerR, 0, Math.PI * 2, true);
         loopShape.holes.push(loopHole);
 
-        const loopDepth = 5.6;
-        const loopZ0 = 2.2;
         const loopGeo = new THREE.ExtrudeGeometry(loopShape, {
-          depth: loopDepth,
+          depth: loopH,
           bevelEnabled: true,
           bevelThickness: 0.4,
           bevelSize: 0.35,
-          bevelSegments: 2,
-          curveSegments: 24
+          bevelSegments: 3,
+          curveSegments: 28
         });
-        loopGeo.translate(0, 0, loopZ0);
+        loopGeo.computeBoundingBox();
+        if (loopGeo.boundingBox) {
+          loopGeo.translate(0, 0, -loopGeo.boundingBox.min.z);
+        }
         parts.push(loopGeo);
 
-        loopCenter = { x: lx, y: ly, z: loopZ0 + loopDepth * 0.5, innerR };
+        loopCenter = { x: lx, y: ly, z: loopH * 0.5, innerR };
       }
 
       const baseGeo = mergeSafe(parts);
@@ -2158,155 +2176,110 @@
       return { baseGeo, loopCenter };
     }
 
-    /**
-     * Generates 2D Clipper polygon paths (in keycap XY coordinates) for the custom name text
-     * and decorations so they can be cleanly subtracted from the keycap top face in Flush mode.
-     */
-    function getNameAndDecorClipperPaths() {
-      let combinedPaths = new ClipperLib.Paths();
-
-      const addTransformedShapes = (shapes, rotDeg, tx, ty, expandMm = 0) => {
-        if (!shapes || !shapes.length) return;
-        const rad = THREE.MathUtils.degToRad(rotDeg);
-        const cos = Math.cos(rad);
-        const sin = Math.sin(rad);
-
-        let localPaths = shapesToClipperPaths(shapes, true);
-        if (expandMm !== 0 && localPaths.length) {
-          const co = new ClipperLib.ClipperOffset(2.0, 0.015 * CLIPPER_SCALE);
-          co.AddPaths(localPaths, ClipperLib.JoinType.jtRound, ClipperLib.EndType.etClosedPolygon);
-          const expanded = new ClipperLib.Paths();
-          co.Execute(expanded, expandMm * CLIPPER_SCALE);
-          localPaths = expanded;
-        }
-
-        const worldPaths = localPaths.map((path) =>
-          path.map((pt) => {
-            const lx = pt.X / CLIPPER_SCALE;
-            const ly = pt.Y / CLIPPER_SCALE;
-            const rx = lx * cos - ly * sin + tx;
-            const ry = lx * sin + ly * cos + ty;
-            return {
-              X: Math.round(rx * CLIPPER_SCALE),
-              Y: Math.round(ry * CLIPPER_SCALE)
-            };
-          })
-        );
-        combinedPaths = unionClipperPaths(combinedPaths, worldPaths);
-      };
-
-      const trimmedText = (state.customText || '').trim();
-      if (trimmedText.length > 0) {
-        const rawShapes = generateTextShapes(trimmedText, state.textSize * 1.35);
-        if (rawShapes.length) {
-          const bb = getShapesBounds(rawShapes);
-          const cx = (bb.minX + bb.maxX) * 0.5;
-          const cy = (bb.minY + bb.maxY) * 0.5;
-          const centeredShapes = rawShapes.map((s) => {
-            const pts = getCleanPolyPoints(s, 28).map((p) => new THREE.Vector2(p.x - cx, p.y - cy));
-            const ns = new THREE.Shape(pts);
-            for (const h of s.holes) {
-              const hpts = getCleanPolyPoints(h, 24).map((p) => new THREE.Vector2(p.x - cx, p.y - cy));
-              if (hpts.length >= 3) ns.holes.push(new THREE.Path(hpts));
-            }
-            return ns;
-          });
-          // Slight 0.08mm tolerance clearance for crisp inlay fit
-          addTransformedShapes(centeredShapes, state.textRotation, state.textX, state.textY, 0.08);
-        }
-      }
-
-      state.decorations.forEach((dec) => {
-        const unitShapes = createDecorShapes(dec.type);
-        if (!unitShapes.length) return;
-        const radius = dec.size * 0.5;
-        const scaledShapes = unitShapes.map((s) => {
-          const pts = s.getPoints(18).map((p) => new THREE.Vector2(p.x * radius, p.y * radius));
-          const ns = new THREE.Shape(pts);
-          for (const h of s.holes) {
-            ns.holes.push(new THREE.Path(h.getPoints(14).map((p) => new THREE.Vector2(p.x * radius, p.y * radius))));
-          }
-          return ns;
-        });
-        addTransformedShapes(scaledShapes, dec.rotation, dec.x, dec.y, 0.08);
-      });
-
-      return combinedPaths;
-    }
-
     function buildKeycapGeometry(outerShapes, letterFaceSource, detailHolePaths, switchCenter) {
+      // 0.5 mm radial clearance between inner base wall and keycap outer edge
+      const capClearance = DIMS.BASE_WALL_THICK + 0.5;
+      const capShapes = offsetShapesWithClipper(outerShapes, -capClearance, false);
+
+      const lowerH = 4.3;
+      const topH = DIMS.KEYCAP_THICK - lowerH;
+      const lowerParts = [];
+
       const sx = switchCenter.x;
       const sy = switchCenter.y;
-      // Keycap outer silhouette sits neatly inside the base rim with exact 0.5mm clearance
-      const keycapClearance = 0.5;
-      const keycapOuter = offsetShapesWithClipper(outerShapes, -(DIMS.BASE_WALL_THICK + keycapClearance), false);
-      const capShapes = keycapOuter.length ? roundShapesCorners(keycapOuter, 2, 0.9) : outerShapes;
 
-      const lowerParts = [];
-      const topH = 2.1;                          // Colored top letter layer
-      const lowerH = DIMS.KEYCAP_THICK - topH;   // Deeper lower skirt height (4.3mm) to overlap inside base wall
-      const roofH = 1.6;                         // Solid roof thickness above the stem pocket so nothing shows through gaps
+      // Solid keycap lower body with a 13.5x13.5 mm rounded switch-housing recess on the underside
+      // (depth 3.2 mm) so the MX upper housing never binds when pressed, plus a 1.1 mm solid roof above
+      const roofH = 1.1;
+      const pocketH = Math.max(1.5, lowerH - roofH);
+      const switchRecessPath = createRoundedRectClipperPath(sx, sy, 13.5, 13.5, 1.4);
 
-      // Lower solid body with dustproof pocket (7.6x7.6mm) ONLY in the underside (Z = 0 -> lowerH - roofH)
-      const solidLowerShapes = capShapes.map((cs) => {
-        const s = new THREE.Shape(getCleanPolyPoints(cs, 24));
-        const pocketShape = createRoundedRectShape(sx, sy, 7.6, 7.6, 1.4);
-        s.holes.push(new THREE.Path(pocketShape.getPoints(16)));
-        return s;
-      });
-      const solidLower = new THREE.ExtrudeGeometry(solidLowerShapes, {
-        depth: Math.max(0.5, lowerH - roofH),
+      const recessClipper = new ClipperLib.Clipper();
+      recessClipper.AddPaths(shapesToClipperPaths(capShapes, false), ClipperLib.PolyType.ptSubject, true);
+      recessClipper.AddPaths([switchRecessPath], ClipperLib.PolyType.ptClip, true);
+      const recessSol = new ClipperLib.Paths();
+      recessClipper.Execute(
+        ClipperLib.ClipType.ctDifference,
+        recessSol,
+        ClipperLib.PolyFillType.pftNonZero,
+        ClipperLib.PolyFillType.pftNonZero
+      );
+      const cleanedRecess = ClipperLib.Clipper.CleanPolygons(recessSol, 0.015 * CLIPPER_SCALE);
+      const lowerWithPocketShapes = clipperPathsToShapes(cleanedRecess);
+
+      if (lowerWithPocketShapes.length > 0) {
+        const pocketSkirtGeo = new THREE.ExtrudeGeometry(lowerWithPocketShapes, {
+          depth: pocketH,
+          bevelEnabled: false,
+          curveSegments: 32
+        });
+        lowerParts.push(pocketSkirtGeo);
+      }
+
+      const solidRoofGeo = new THREE.ExtrudeGeometry(capShapes, {
+        depth: roofH,
         bevelEnabled: false,
-        curveSegments: 16
+        curveSegments: 32
       });
-      lowerParts.push(solidLower);
+      solidRoofGeo.translate(0, 0, pocketH);
+      lowerParts.push(solidRoofGeo);
 
-      // Solid top roof plate (Z = lowerH - roofH -> lowerH) sealing the switch pocket completely
-      const roofGeo = new THREE.ExtrudeGeometry(capShapes, {
-        depth: roofH + 0.05,
-        bevelEnabled: false,
-        curveSegments: 16
-      });
-      roofGeo.translate(0, 0, Math.max(0.5, lowerH - roofH));
-      lowerParts.push(roofGeo);
+      // MX Cross Stem Socket (+) centered inside the dustproof pocket
+      const stemLen = 4.2;
+      const stemShape = new THREE.Shape();
+      stemShape.absarc(sx, sy, 2.75, 0, Math.PI * 2, false);
 
-      // MX Cross-Stem Receiver Socket (+) extending downward from keycap underside
-      const stemLen = 4.4;
-      const stemOuter = new THREE.Shape();
-      stemOuter.absarc(sx, sy, 3.1, 0, Math.PI * 2, false);
-
-      // Cross cutout (4.15 x 1.32 mm arms for crisp FDM press-fit on Cherry/Kailh MX stems)
-      const armL = 2.08;
-      const armW = 0.66;
+      // Cross cutout (+) with FDM printing tolerance (4.15 x 1.35 mm)
+      const chW = 4.15 * 0.5;
+      const chT = 1.35 * 0.5;
       const crossHole = new THREE.Path();
-      crossHole.moveTo(sx - armW, sy + armL);
-      crossHole.lineTo(sx + armW, sy + armL);
-      crossHole.lineTo(sx + armW, sy + armW);
-      crossHole.lineTo(sx + armL, sy + armW);
-      crossHole.lineTo(sx + armL, sy - armW);
-      crossHole.lineTo(sx + armW, sy - armW);
-      crossHole.lineTo(sx + armW, sy - armL);
-      crossHole.lineTo(sx - armW, sy - armL);
-      crossHole.lineTo(sx - armW, sy - armW);
-      crossHole.lineTo(sx - armL, sy - armW);
-      crossHole.lineTo(sx - armL, sy + armW);
-      crossHole.lineTo(sx - armW, sy + armW);
+      crossHole.moveTo(sx - chT, sy + chW);
+      crossHole.lineTo(sx + chT, sy + chW);
+      crossHole.lineTo(sx + chT, sy + chT);
+      crossHole.lineTo(sx + chW, sy + chT);
+      crossHole.lineTo(sx + chW, sy - chT);
+      crossHole.lineTo(sx + chT, sy - chT);
+      crossHole.lineTo(sx + chT, sy - chW);
+      crossHole.lineTo(sx - chT, sy - chW);
+      crossHole.lineTo(sx - chT, sy - chT);
+      crossHole.lineTo(sx - chW, sy - chT);
+      crossHole.lineTo(sx - chW, sy + chT);
+      crossHole.lineTo(sx - chT, sy + chT);
       crossHole.closePath();
-      stemOuter.holes.push(crossHole);
+      stemShape.holes.push(crossHole);
 
-      const stemGeo = new THREE.ExtrudeGeometry(stemOuter, {
+      const stemGeo = new THREE.ExtrudeGeometry(stemShape, {
         depth: stemLen,
         bevelEnabled: false,
-        curveSegments: 20
+        curveSegments: 24
       });
       stemGeo.translate(0, 0, lowerH - stemLen - 0.1);
       lowerParts.push(stemGeo);
       const keycapLowerGeo = mergeSafe(lowerParts);
-      // Top Face (Color 2): Preserves crisp letter contour, shrunk by the same clearance as keycapOuter
-      const shrunkFaceSource = letterFaceSource.length
-        ? offsetShapesWithClipper(letterFaceSource, -keycapClearance, false)
-        : [];
-      const faceShapesRaw = shrunkFaceSource.length ? roundShapesCorners(shrunkFaceSource, 2, 0.9) : capShapes;
+
+      // Top Face (Color 2): Restore true font shape (letterFaceSource), compensated for bevelSize
+      // and clipped strictly inside capShapes so outer edges stay flush without distorting the font
+      const topBevelSize = 0.4;
+      const insetLetterShapes = offsetShapesWithClipper(letterFaceSource, -topBevelSize, false);
+      const insetCapShapes = offsetShapesWithClipper(capShapes, -topBevelSize, false);
+      let faceShapesRaw = insetLetterShapes.length ? insetLetterShapes : letterFaceSource;
+
+      if (insetLetterShapes.length && insetCapShapes.length) {
+        const clipper = new ClipperLib.Clipper();
+        clipper.AddPaths(shapesToClipperPaths(insetLetterShapes, false), ClipperLib.PolyType.ptSubject, true);
+        clipper.AddPaths(shapesToClipperPaths(insetCapShapes, false), ClipperLib.PolyType.ptClip, true);
+        const interSol = new ClipperLib.Paths();
+        clipper.Execute(
+          ClipperLib.ClipType.ctIntersection,
+          interSol,
+          ClipperLib.PolyFillType.pftNonZero,
+          ClipperLib.PolyFillType.pftNonZero
+        );
+        const cleanedInter = ClipperLib.Clipper.CleanPolygons(interSol, 0.015 * CLIPPER_SCALE);
+        const clippedShapes = clipperPathsToShapes(cleanedInter);
+        if (clippedShapes.length) faceShapesRaw = clippedShapes;
+      }
+
       let faceShapes = faceShapesRaw.map((fs) => {
         const fPts = getCleanPolyPoints(fs, 24);
         const s = new THREE.Shape(fPts);
@@ -2347,7 +2320,7 @@
         depth: topH - 0.5,
         bevelEnabled: true,
         bevelThickness: 0.5,
-        bevelSize: 0.4,
+        bevelSize: topBevelSize,
         bevelSegments: 6,
         curveSegments: 32
       });
