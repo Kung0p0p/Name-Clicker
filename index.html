@@ -1882,18 +1882,19 @@
         ? 0.65 * state.chunkiness
         : (isThai ? 2.1 : 1.9) * state.chunkiness;
       const rimClearance = DIMS.BASE_WALL_THICK + 0.5;
+
+      // Keep the top letter face crisp and faithful to the original font silhouette
       let letterFaceSource = offsetShapesWithClipper(normalized, baseExpand, false);
+      letterFaceSource = roundShapesCorners(letterFaceSource, 2, isComicOpenNotch ? 0.65 : 0.85);
 
-      letterFaceSource = roundShapesCorners(letterFaceSource, 3, isComicOpenNotch ? 0.8 : 1.35);
-
-      // Build outer base silhouette (optionally closing narrow concavities to cover the MX switch)
-      let outerShapes = letterFaceSource;
+      // Build outer base silhouette (and keycap lower base) with smooth morphological closing
+      // so the base & keycap skirt bridge across narrow notches instead of dipping deeply inward
+      let outerShapes = offsetShapesWithClipper(letterFaceSource, rimClearance, false);
       if (state.fillGaps && !isComicOpenNotch) {
-        const closedExpanded = offsetShapesWithClipper(outerShapes, 2.2, false);
-        const closedBack = offsetShapesWithClipper(closedExpanded, -2.2, false);
+        const closedExpanded = offsetShapesWithClipper(outerShapes, 4.5, false);
+        const closedBack = offsetShapesWithClipper(closedExpanded, -4.5, false);
         if (closedBack.length) outerShapes = closedBack;
       }
-      outerShapes = offsetShapesWithClipper(outerShapes, rimClearance, false);
       outerShapes = roundShapesCorners(outerShapes, 2, isComicOpenNotch ? 0.75 : 1.15);
 
       // Compute optimal switch center + apply manual X/Y offset
@@ -2256,11 +2257,11 @@
       stemGeo.translate(0, 0, lowerH - stemLen - 0.1);
       lowerParts.push(stemGeo);
       const keycapLowerGeo = mergeSafe(lowerParts);
-
-      // Top Face (Color 2): Restore true font shape (letterFaceSource), compensated for bevelSize
-      // and clipped strictly inside capShapes so outer edges stay flush without distorting the font
+      // Top Face (Color 2): Compensate for bevelSize and clip strictly inside capShapes
+      // so the crisp letter face sits cleanly on top of the bridged lower keycap skirt
       const topBevelSize = 0.4;
-      const insetLetterShapes = offsetShapesWithClipper(letterFaceSource, -topBevelSize, false);
+      const insetLetterRaw = offsetShapesWithClipper(letterFaceSource, -topBevelSize, false);
+      const insetLetterShapes = insetLetterRaw.length ? roundShapesCorners(insetLetterRaw, 1, 0.45) : [];
       const insetCapShapes = offsetShapesWithClipper(capShapes, -topBevelSize, false);
       let faceShapesRaw = insetLetterShapes.length ? insetLetterShapes : letterFaceSource;
 
