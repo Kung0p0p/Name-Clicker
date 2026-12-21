@@ -2237,43 +2237,40 @@
     function buildKeycapGeometry(outerShapes, letterFaceSource, detailHolePaths, switchCenter) {
       const sx = switchCenter.x;
       const sy = switchCenter.y;
-
-      // Keycap outer silhouette sits neatly inside the base rim with exact 1.0mm clearance
-      const keycapOuter = offsetShapesWithClipper(outerShapes, -(DIMS.BASE_WALL_THICK + 1.0), false);
+      // Keycap outer silhouette sits neatly inside the base rim with exact 0.5mm clearance
+      const keycapClearance = 0.5;
+      const keycapOuter = offsetShapesWithClipper(outerShapes, -(DIMS.BASE_WALL_THICK + keycapClearance), false);
       const capShapes = keycapOuter.length ? roundShapesCorners(keycapOuter, 2, 0.9) : outerShapes;
 
       const lowerParts = [];
       const topH = 2.1;                          // Colored top letter layer
       const lowerH = DIMS.KEYCAP_THICK - topH;   // Deeper lower skirt height (4.3mm) to overlap inside base wall
+      const roofH = 1.6;                         // Solid roof thickness above the stem pocket so nothing shows through gaps
 
-      if (state.hollowShell) {
-        // Hollow skirt wall + slim roof plate to minimize filament usage
-        const skirtWall = createHollowWallShape(capShapes, 1.8);
-        const skirtGeo = new THREE.ExtrudeGeometry(skirtWall, {
-          depth: lowerH - 1.1,
-          bevelEnabled: false,
-          curveSegments: 16
-        });
-        lowerParts.push(skirtGeo);
+      // Lower solid body with dustproof pocket (7.6x7.6mm) ONLY in the underside (Z = 0 -> lowerH - roofH)
+      const solidLowerShapes = capShapes.map((cs) => {
+        const s = new THREE.Shape(getCleanPolyPoints(cs, 24));
+        const pocketShape = createRoundedRectShape(sx, sy, 7.6, 7.6, 1.4);
+        s.holes.push(new THREE.Path(pocketShape.getPoints(16)));
+        return s;
+      });
+      const solidLower = new THREE.ExtrudeGeometry(solidLowerShapes, {
+        depth: Math.max(0.5, lowerH - roofH),
+        bevelEnabled: false,
+        curveSegments: 16
+      });
+      lowerParts.push(solidLower);
 
-        const roofGeo = new THREE.ExtrudeGeometry(capShapes, {
-          depth: 1.15,
-          bevelEnabled: false,
-          curveSegments: 16
-        });
-        roofGeo.translate(0, 0, lowerH - 1.1);
-        lowerParts.push(roofGeo);
-      } else {
-        const solidLower = new THREE.ExtrudeGeometry(capShapes, {
-          depth: lowerH + 0.05,
-          bevelEnabled: false,
-          curveSegments: 16
-        });
-        lowerParts.push(solidLower);
-      }
+      // Solid top roof plate (Z = lowerH - roofH -> lowerH) sealing the switch pocket completely
+      const roofGeo = new THREE.ExtrudeGeometry(capShapes, {
+        depth: roofH + 0.05,
+        bevelEnabled: false,
+        curveSegments: 16
+      });
+      roofGeo.translate(0, 0, Math.max(0.5, lowerH - roofH));
+      lowerParts.push(roofGeo);
 
       // MX Cross-Stem Receiver Socket (+) extending downward from keycap underside
-      // At rest (KEYCAP_REST_Z = 12.7mm), socket bottom reaches Z = 12.7 + 4.3 - 4.4 = 12.6mm (fits MX stem top 13.7mm)
       const stemLen = 4.4;
       const stemOuter = new THREE.Shape();
       stemOuter.absarc(sx, sy, 3.1, 0, Math.PI * 2, false);
@@ -2304,11 +2301,12 @@
       });
       stemGeo.translate(0, 0, lowerH - stemLen - 0.1);
       lowerParts.push(stemGeo);
-
       const keycapLowerGeo = mergeSafe(lowerParts);
-
-      // Top Face (Color 2): Preserves crisp letter contour + cuts out Thai heads & English counters
-      const faceShapesRaw = letterFaceSource.length ? letterFaceSource : capShapes;
+      // Top Face (Color 2): Preserves crisp letter contour, shrunk by the same clearance as keycapOuter
+      const shrunkFaceSource = letterFaceSource.length
+        ? offsetShapesWithClipper(letterFaceSource, -keycapClearance, false)
+        : [];
+      const faceShapesRaw = shrunkFaceSource.length ? roundShapesCorners(shrunkFaceSource, 2, 0.9) : capShapes;
       let faceShapes = faceShapesRaw.map((fs) => {
         const fPts = getCleanPolyPoints(fs, 24);
         const s = new THREE.Shape(fPts);
@@ -2388,13 +2386,14 @@
       group.add(upperBody);
 
       // Clicky MX Cross Stem (+) reaching 11.5 mm above plate top at rest (18.0 mm total switch height)
+      // Positioned so it sits cleanly inside the keycap stem socket without poking through the top face
       switchStemGroup = new THREE.Group();
-      const stemBase = new THREE.Mesh(new THREE.BoxGeometry(6.8, 6.8, 2.2), matSwitchStem);
-      stemBase.position.set(sx, sy, plateTopZ + 8.4);
-      const crossH = new THREE.Mesh(new THREE.BoxGeometry(4.0, 1.2, 4.0), matSwitchStem);
-      crossH.position.set(sx, sy, plateTopZ + 9.5);
-      const crossV = new THREE.Mesh(new THREE.BoxGeometry(1.2, 4.0, 4.0), matSwitchStem);
-      crossV.position.set(sx, sy, plateTopZ + 9.5);
+      const stemBase = new THREE.Mesh(new THREE.BoxGeometry(6.8, 6.8, 1.8), matSwitchStem);
+      stemBase.position.set(sx, sy, plateTopZ + 7.6);
+      const crossH = new THREE.Mesh(new THREE.BoxGeometry(4.0, 1.2, 3.6), matSwitchStem);
+      crossH.position.set(sx, sy, plateTopZ + 8.5);
+      const crossV = new THREE.Mesh(new THREE.BoxGeometry(1.2, 4.0, 3.6), matSwitchStem);
+      crossV.position.set(sx, sy, plateTopZ + 8.5);
       switchStemGroup.add(stemBase, crossH, crossV);
       group.add(switchStemGroup);
 
